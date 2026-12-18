@@ -1,910 +1,1398 @@
 <template>
-  <div class="systems-graph" :class="{ immersive }">
+  <div class="sg" :class="{ immersive, 'has-selection': !!selected }">
     <div
       ref="stageRef"
-      class="graph-stage"
-      @pointerdown="handlePointerDown"
-      @pointermove="handlePointerMove"
-      @pointerup="handlePointerUp"
-      @pointercancel="handlePointerUp"
-      @pointerleave="handlePointerLeave"
+      class="sg-stage"
+      :data-lenis-prevent="immersive ? '' : undefined"
+      data-cursor="drag"
+      :data-cursor-label="hovered ? 'Inspect' : 'Drag'"
+      @pointerdown="onPointerDown"
+      @pointermove="onPointerMove"
+      @pointerup="onPointerUp"
+      @pointercancel="onPointerCancel"
+      @pointerleave="onPointerLeave"
+      @wheel="onWheel"
     >
-      <canvas ref="canvasRef" aria-hidden="true"></canvas>
+      <canvas ref="canvasRef" role="img" :aria-label="graphDescription"></canvas>
 
-      <div v-if="activeNode" class="graph-tooltip" :style="tooltipStyle">
-        <span>{{ clusterName(activeNode.group) }}</span>
-        <strong>{{ activeNode.label }}</strong>
-        <small>{{ activeNode.summary }}</small>
+      <!-- Hover tooltip -->
+      <div
+        v-if="hovered && hovered !== selected"
+        class="sg-tooltip"
+        :style="{ transform: `translate3d(${tooltip.x}px, ${tooltip.y}px, 0)` }"
+        aria-hidden="true"
+      >
+        <span class="mono" :style="{ color: clusterColor(hovered.group) }">{{ clusterName(hovered.group) }}</span>
+        <strong>{{ hovered.label }}</strong>
+        <small>{{ hovered.summary }}</small>
+        <em class="mono">{{ degree(hovered) }} links · click to inspect</em>
       </div>
 
-      <p class="sr-only">{{ graphDescription }}</p>
-    </div>
+      <!-- HUD: title -->
+      <div class="sg-hud sg-hud-tl">
+        <p class="mono sg-kicker"><span class="status-dot"></span> sys.intel // knowledge graph</p>
+        <p class="sg-stats mono">
+          <span><b>{{ model.nodes.length }}</b> nodes</span>
+          <span><b>{{ model.edges.length }}</b> links</span>
+          <span><b>{{ clusters.length }}</b> clusters</span>
+        </p>
+      </div>
 
-    <div v-if="!immersive" class="graph-clusters" aria-label="Graph clusters">
-      <div v-for="cluster in clusterSummaries" :key="cluster.id" class="graph-cluster">
-        <span :style="{ backgroundColor: cluster.color }"></span>
-        <div>
-          <strong>{{ cluster.label }}</strong>
-          <small>{{ cluster.count }} nodes</small>
+      <!-- HUD: controls -->
+      <div class="sg-hud sg-hud-tr">
+        <label v-if="immersive" class="sg-search">
+          <span class="sr-only">Find a node</span>
+          <input
+            v-model="query"
+            type="search"
+            list="sg-node-list"
+            placeholder="Find node…"
+            autocomplete="off"
+            @keydown.enter.prevent="selectByQuery"
+            @change="selectByQuery"
+          />
+          <datalist id="sg-node-list">
+            <option v-for="node in model.nodes" :key="node.id" :value="node.label" />
+          </datalist>
+        </label>
+        <div class="sg-controls" role="group" aria-label="Graph zoom controls">
+          <button type="button" aria-label="Zoom in" @click="zoomBy(1.25)">+</button>
+          <span class="mono sg-zoom" aria-live="polite">{{ zoomPercent }}%</span>
+          <button type="button" aria-label="Zoom out" @click="zoomBy(0.8)">−</button>
+          <button type="button" aria-label="Reset view" @click="resetView">⟲</button>
+        </div>
+        <p class="mono sg-coords" aria-hidden="true">x {{ coords.x }} · y {{ coords.y }}</p>
+      </div>
+
+      <!-- HUD: legend / filters -->
+      <div class="sg-hud sg-hud-bl">
+        <p class="mono sg-legend-title">Clusters · toggle to filter</p>
+        <div class="sg-legend">
+          <button
+            v-for="cluster in clusters"
+            :key="cluster.id"
+            type="button"
+            class="sg-legend-item mono"
+            :class="{ off: hiddenClusters.has(cluster.id) }"
+            :aria-pressed="!hiddenClusters.has(cluster.id)"
+            @click="toggleCluster(cluster.id)"
+          >
+            <i :style="{ background: cluster.color, boxShadow: `0 0 10px ${cluster.color}` }"></i>
+            {{ cluster.label }}
+            <small>{{ cluster.count }}</small>
+          </button>
         </div>
       </div>
+
+      <p class="mono sg-hint" aria-hidden="true">
+        {{ immersive ? 'Drag to pan · scroll / pinch to zoom · click a node' : 'Drag to pan · ctrl + scroll to zoom · click a node' }}
+      </p>
+
+      <!-- Inspector -->
+      <Transition name="panel">
+        <aside v-if="selected" class="sg-panel" aria-label="Node details">
+          <header>
+            <span class="mono" :style="{ color: clusterColor(selected.group) }">{{ clusterName(selected.group) }}</span>
+            <button type="button" class="sg-panel-close" aria-label="Close node details" @click="clearSelection">✕</button>
+          </header>
+          <h3>{{ selected.label }}</h3>
+          <p class="sg-panel-summary">{{ selected.detail || selected.summary }}</p>
+          <p class="mono sg-panel-degree">{{ degree(selected) }} connections</p>
+          <ul class="sg-panel-links">
+            <li v-for="node in neighborsOf(selected)" :key="node.id">
+              <button type="button" @click="selectNode(node, true)">
+                <i :style="{ background: clusterColor(node.group) }"></i>{{ node.label }}
+              </button>
+            </li>
+          </ul>
+        </aside>
+      </Transition>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { focusAreas, skillGroups, systems, workflowSteps } from '../data/portfolio'
+import { env, whenBooted } from '../composables/motion'
 
-defineOptions({
-  name: 'SystemsGraph',
+defineOptions({ name: 'SystemsGraph' })
+
+const props = defineProps({
+  immersive: { type: Boolean, default: false },
 })
 
-defineProps({
-  immersive: {
-    type: Boolean,
-    default: false,
-  },
-})
+/* ------------------------------------------------------------------ */
+/* Data model                                                          */
+/* ------------------------------------------------------------------ */
+const WORLD_W = 1200
+const WORLD_H = 820
 
 const clusterMeta = [
-  { id: 'core', label: 'Core', color: '#f5fff7', anchorX: 0.5, anchorY: 0.52, orbitStart: 0 },
-  {
-    id: 'frontend',
-    label: 'Frontend',
-    color: '#5ed9ff',
-    anchorX: 0.76,
-    anchorY: 0.46,
-    orbitStart: -0.4,
-  },
-  {
-    id: 'backend',
-    label: 'Backend',
-    color: '#ff6b7a',
-    anchorX: 0.5,
-    anchorY: 0.22,
-    orbitStart: -1.35,
-  },
-  {
-    id: 'systems',
-    label: 'Systems',
-    color: '#62ff9c',
-    anchorX: 0.22,
-    anchorY: 0.58,
-    orbitStart: 2.65,
-  },
-  { id: 'data', label: 'Data', color: '#f4be4f', anchorX: 0.58, anchorY: 0.76, orbitStart: 0.8 },
-  {
-    id: 'workflow',
-    label: 'Workflow',
-    color: '#c58cff',
-    anchorX: 0.8,
-    anchorY: 0.7,
-    orbitStart: 0.2,
-  },
-  {
-    id: 'operations',
-    label: 'Operations',
-    color: '#ff8a3d',
-    anchorX: 0.3,
-    anchorY: 0.32,
-    orbitStart: 2.15,
-  },
+  { id: 'core', label: 'Core', color: '#ffffff', ax: 600, ay: 410 },
+  { id: 'projects', label: 'Projects', color: '#dfe3ea', ax: 700, ay: 690 },
+  { id: 'frontend', label: 'Frontend', color: '#6f8fff', ax: 975, ay: 215 },
+  { id: 'backend', label: 'Backend', color: '#8fd3ff', ax: 610, ay: 120 },
+  { id: 'business', label: 'Business systems', color: '#c7b7ff', ax: 215, ay: 450 },
+  { id: 'data', label: 'Data & tools', color: '#8fe3c9', ax: 1000, ay: 575 },
+  { id: 'support', label: 'Support & quality', color: '#f3b8d9', ax: 330, ay: 715 },
+  { id: 'workflow', label: 'Workflow', color: '#ffd29a', ax: 240, ay: 160 },
 ]
 
-const groupClusterMap = {
+const groupCluster = {
   Frontend: 'frontend',
   Backend: 'backend',
-  Systems: 'systems',
+  'Business Systems': 'business',
   'Data & Tools': 'data',
+  'Support & Quality': 'support',
 }
-const fullCircle = Math.PI * 2
 
-const stageRef = ref(null)
-const canvasRef = ref(null)
-const activeNode = ref(null)
-const tooltip = ref({ x: 0, y: 0 })
+const techCluster = (tech) => {
+  const t = tech.toLowerCase()
+  if (['next.js', 'react', 'vue 3', 'typescript', 'javascript', 'tailwind css', 'css', 'vite', 'canvas api', 'responsive design', 'accessibility'].includes(t)) return 'frontend'
+  if (['node.js', 'directus', 'directus extensions'].includes(t)) return 'backend'
+  if (['mysql', 'docker', 'excel', 'vercel', 'git/github'].includes(t)) return 'data'
+  if (['pos', 'dms', 'erp'].includes(t)) return 'business'
+  return 'support'
+}
 
-const graphModel = createGraphModel()
-const clusterSummaries = clusterMeta.map((cluster) => ({
-  ...cluster,
-  count: graphModel.nodes.filter((node) => node.group === cluster.id).length,
-}))
-const graphDescription = `Interactive systems graph with ${graphModel.nodes.length} nodes and ${graphModel.edges.length} links across ${clusterMeta.length} work clusters.`
-const tooltipStyle = computed(() => ({
-  transform: `translate(${tooltip.value.x}px, ${tooltip.value.y}px)`,
-}))
+// Factual cross-links between projects / focus areas and existing skills.
+const projectLinks = {
+  'BR&V ERP Platform': ['ERP', 'Purchasing', 'Inventory', 'Accounting'],
+  'KonekTaV POS': ['POS', 'Technical Support', 'Issue Reproduction'],
+  'Company Document Management System': ['Document Management', 'Role-Based Access'],
+  'Project Cost Reporting': ['Project Cost Reporting', 'Excel Export'],
+  'Purchasing & Inventory Workflows': ['Purchasing', 'Inventory', 'Print/PDF Layouts'],
+  'Directus Company Automation': ['Business Logic'],
+}
+const focusLinks = {
+  'ERP systems': 'ERP',
+  'POS systems': 'POS',
+  'Database work': 'MySQL',
+  'Support desk mindset': 'Technical Support',
+}
 
-let canvasContext
-let graphNodes = []
-let graphEdges = []
-let width = 0
-let height = 0
-let animationFrame = 0
-let resizeObserver
-let motionQuery
-let reduceMotion = false
-let lastFrameTime = 0
-let draggedNode = null
+function slugify(value) {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
+}
 
-function createGraphModel() {
+function buildModel() {
   const nodes = []
   const edges = []
-  const nodesByLabel = new Map()
+  const byLabel = new Map()
+  const edgeKeys = new Set()
 
-  const addNode = ({ id, label, group, weight = 1, summary }) => {
-    const node = { id, label, group, weight, summary }
-    nodes.push(node)
-    nodesByLabel.set(label.toLowerCase(), node)
-    return node
-  }
-
-  const ensureNode = (label, group, weight, summary) => {
+  const node = (label, group, weight, summary, detail) => {
     const key = label.toLowerCase()
-
-    if (nodesByLabel.has(key)) {
-      return nodesByLabel.get(key)
-    }
-
-    return addNode({
-      id: `${group}-${slugify(label)}`,
-      label,
-      group,
-      weight,
-      summary,
-    })
+    if (byLabel.has(key)) return byLabel.get(key)
+    const created = { id: `${group}-${slugify(label)}`, label, group, weight, summary, detail }
+    nodes.push(created)
+    byLabel.set(key, created)
+    return created
   }
 
-  const addEdge = (source, target, weight = 1) => {
-    edges.push({
-      id: `${source.id}->${target.id}`,
-      source: source.id,
-      target: target.id,
-      weight,
-    })
+  const link = (a, b, weight = 1) => {
+    if (!a || !b || a === b) return
+    const key = [a.id, b.id].sort().join('|')
+    if (edgeKeys.has(key)) return
+    edgeKeys.add(key)
+    edges.push({ id: key, source: a.id, target: b.id, weight })
   }
 
-  const core = addNode({
-    id: 'core-nephten',
-    label: 'Nephten',
-    group: 'core',
-    weight: 2.1,
-    summary: 'Full-stack IT developer and technician',
-  })
-  const operationsHub = ensureNode('Operations', 'operations', 1.36, 'Operational system work')
-  const workflowHub = ensureNode('Workflow', 'workflow', 1.32, 'Troubleshooting and build process')
-
-  addEdge(core, operationsHub, 1.25)
-  addEdge(core, workflowHub, 1.12)
+  const core = node('Nephten', 'core', 2.4, 'Full-stack developer & IT systems specialist')
+  const projectsHub = node('Systems work', 'projects', 1.5, 'Production and public projects')
+  const workflowHub = node('Workflow', 'workflow', 1.4, 'How reported issues become stable workflows')
+  link(core, projectsHub, 1.4)
+  link(core, workflowHub, 1.2)
 
   skillGroups.forEach((group) => {
-    const cluster = groupClusterMap[group.title] || 'systems'
-    const groupNode = ensureNode(group.title, cluster, 1.35, `${group.title} capability group`)
-
-    addEdge(core, groupNode, 1.5)
-
-    group.items.forEach((item) => {
-      const itemNode = ensureNode(item, cluster, 0.78, `${group.title} skill`)
-
-      addEdge(groupNode, itemNode, 0.82)
-    })
+    const cluster = groupCluster[group.title] || 'support'
+    const hub = node(group.title, cluster, 1.45, `${group.title} capability group`)
+    link(core, hub, 1.5)
+    group.items.forEach((item) => link(hub, node(item, cluster, 0.8, `${group.title} skill`), 0.8))
   })
 
   focusAreas.forEach((area) => {
-    const areaNode = ensureNode(area.title, 'operations', 1.08, 'Focus area')
-
-    addEdge(operationsHub, areaNode, 0.92)
+    const n = node(area.title, 'business', 1, 'Focus area', area.text)
+    link(byLabel.get('business systems'), n, 0.9)
+    link(n, byLabel.get(focusLinks[area.title]?.toLowerCase()), 0.6)
   })
 
   workflowSteps.forEach((step) => {
-    const stepNode = ensureNode(step.title, 'workflow', 1.05, 'Workflow step')
-
-    addEdge(workflowHub, stepNode, 0.9)
+    link(workflowHub, node(step.title, 'workflow', 1.05, 'Workflow step', step.text), 0.9)
   })
 
   systems.forEach((system) => {
-    const systemNode = ensureNode(system.title, 'operations', 1.2, system.meta)
-
-    addEdge(operationsHub, systemNode, 0.98)
-
-    system.stack.forEach((tech) => {
-      const techNode = ensureNode(tech, groupClusterMapForTech(tech), 0.78, 'Connected tool')
-
-      addEdge(systemNode, techNode, 0.68)
-    })
+    const n = node(system.title, 'projects', 1.2, system.meta, system.text)
+    link(projectsHub, n, 1)
+    system.stack.forEach((tech) => link(n, node(tech, techCluster(tech), 0.75, 'Connected tool'), 0.6))
+    ;(projectLinks[system.title] || []).forEach((label) => link(n, byLabel.get(label.toLowerCase()), 0.6))
   })
 
   return { nodes, edges }
 }
 
-function groupClusterMapForTech(tech) {
-  if (['Next.js', 'TypeScript', 'React.js', 'Vue.js', 'Tailwind CSS'].includes(tech)) {
-    return 'frontend'
+const model = buildModel()
+const clusters = clusterMeta.map((c) => ({ ...c, count: model.nodes.filter((n) => n.group === c.id).length }))
+const clusterById = new Map(clusterMeta.map((c) => [c.id, c]))
+const clusterName = (id) => clusterById.get(id)?.label || id
+const clusterColor = (id) => clusterById.get(id)?.color || '#ffffff'
+const graphDescription = `Interactive knowledge graph with ${model.nodes.length} nodes and ${model.edges.length} links across ${clusterMeta.length} clusters: skills, tools, projects, and workflow steps. Use the search, cluster filters, and the node detail panel to explore with a keyboard.`
+
+// Adjacency
+const adjacency = new Map(model.nodes.map((n) => [n.id, new Set()]))
+model.edges.forEach((e) => {
+  adjacency.get(e.source).add(e.target)
+  adjacency.get(e.target).add(e.source)
+})
+const nodeById = new Map()
+const degree = (n) => adjacency.get(n.id)?.size || 0
+const neighborsOf = (n) =>
+  [...(adjacency.get(n.id) || [])]
+    .map((id) => nodeById.get(id))
+    .filter(Boolean)
+    .sort((a, b) => b.weight - a.weight || a.label.localeCompare(b.label))
+
+/* ------------------------------------------------------------------ */
+/* State                                                               */
+/* ------------------------------------------------------------------ */
+const stageRef = ref(null)
+const canvasRef = ref(null)
+const hovered = shallowRef(null)
+const selected = shallowRef(null)
+const tooltip = reactive({ x: 0, y: 0 })
+const coords = reactive({ x: '000', y: '000' })
+const query = ref('')
+const hiddenClusters = reactive(new Set())
+// Plain object on purpose: read hundreds of times per frame.
+const camera = { k: 1, tx: 0, ty: 0 }
+const zoomK = ref(1)
+const zoomPercent = computed(() => Math.round((zoomK.value * 100) / (fitK || 1)))
+
+let ctx
+let width = 0
+let height = 0
+let dpr = 1
+let fitK = 1
+let gNodes = []
+let gEdges = []
+let frame = 0
+let running = false
+let inView = false
+let lastTime = 0
+let introStart = 0
+let needsDraw = true
+let resizeObserver
+let io
+const sprites = new Map()
+
+/* ------------------------------------------------------------------ */
+/* Layout + simulation                                                 */
+/* ------------------------------------------------------------------ */
+function computeDepths() {
+  const depth = new Map([['core-nephten', 0]])
+  const queue = ['core-nephten']
+  while (queue.length) {
+    const id = queue.shift()
+    adjacency.get(id).forEach((next) => {
+      if (!depth.has(next)) {
+        depth.set(next, depth.get(id) + 1)
+        queue.push(next)
+      }
+    })
   }
-
-  if (['Node.js', 'Directus'].includes(tech)) {
-    return 'backend'
-  }
-
-  if (['MySQL', 'PHPMyAdmin', 'Docker', 'Git/GitHub'].includes(tech)) {
-    return 'data'
-  }
-
-  return 'systems'
+  return depth
 }
 
-function slugify(value) {
-  return value
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/(^-|-$)/g, '')
-}
-
-function clusterName(group) {
-  return clusterMeta.find((cluster) => cluster.id === group)?.label || group
-}
-
-function clusterColor(group) {
-  return clusterMeta.find((cluster) => cluster.id === group)?.color || '#f5fff7'
-}
-
-function clusterAnchor(group) {
-  const cluster = clusterMeta.find((item) => item.id === group) || clusterMeta[0]
-
-  return {
-    x: cluster.anchorX * width,
-    y: cluster.anchorY * height,
-  }
-}
-
-function clusterDefinition(group) {
-  return clusterMeta.find((item) => item.id === group) || clusterMeta[0]
-}
-
-function clusterSpread(group, nodeCount = 1) {
-  const base = Math.min(width, height)
-  const groupMultiplier = group === 'operations' || group === 'data' ? 0.082 : 0.072
-  const maxSpread = nodeCount > 6 ? 78 : 66
-
-  return clamp(base * groupMultiplier, 34, maxSpread)
-}
-
-function createGraphLayout() {
-  const nodesByGroup = new Map()
-  const layoutById = new Map()
-
-  graphModel.nodes.forEach((node) => {
-    const groupNodes = nodesByGroup.get(node.group) || []
-
-    groupNodes.push(node)
-    nodesByGroup.set(node.group, groupNodes)
+function setup() {
+  const depths = computeDepths()
+  const groups = new Map()
+  model.nodes.forEach((n) => {
+    if (!groups.has(n.group)) groups.set(n.group, [])
+    groups.get(n.group).push(n)
   })
 
-  nodesByGroup.forEach((nodes, group) => {
-    const cluster = clusterDefinition(group)
-    const anchor = clusterAnchor(group)
-    const sortedNodes = [...nodes].sort(
-      (first, second) => second.weight - first.weight || first.label.localeCompare(second.label),
-    )
-    const orbitNodes = group === 'core' ? [] : sortedNodes.slice(1)
-    const orbitCount = orbitNodes.length
-    const firstRingCount = Math.min(orbitCount, 6)
-    const spread = clusterSpread(group, orbitCount)
-
-    sortedNodes.forEach((node, index) => {
-      let x = anchor.x
-      let y = anchor.y
-      const isHub = index === 0
-
-      if (group !== 'core' && index > 0) {
-        const orbitIndex = index - 1
-        const isSecondRing = orbitIndex >= firstRingCount
-        const ringIndex = isSecondRing ? orbitIndex - firstRingCount : orbitIndex
-        const ringCount = isSecondRing ? orbitCount - firstRingCount : firstRingCount
-        const angle = cluster.orbitStart + (ringIndex / Math.max(ringCount, 1)) * fullCircle
-        const distance = spread * (isSecondRing ? 1.48 : 1)
-
-        x += Math.cos(angle) * distance
-        y += Math.sin(angle) * distance
+  const placed = new Map()
+  groups.forEach((list, group) => {
+    const c = clusterById.get(group)
+    const sorted = [...list].sort((a, b) => b.weight - a.weight || a.label.localeCompare(b.label))
+    const orbit = group === 'core' ? [] : sorted.slice(1)
+    const ring1 = Math.min(orbit.length, 8)
+    sorted.forEach((n, i) => {
+      let x = c.ax
+      let y = c.ay
+      if (group !== 'core' && i > 0) {
+        const oi = i - 1
+        const second = oi >= ring1
+        const ri = second ? oi - ring1 : oi
+        const count = second ? orbit.length - ring1 : ring1
+        const angle = (ri / Math.max(count, 1)) * Math.PI * 2 + (second ? 0.3 : -0.5)
+        const r = second ? 128 : 78
+        x += Math.cos(angle) * r
+        y += Math.sin(angle) * r * 0.82
       }
-
-      layoutById.set(node.id, {
-        x: clamp(x, 40, width - 40),
-        y: clamp(y, 40, height - 40),
-        isHub,
-      })
+      placed.set(n.id, { x, y, hub: i === 0 })
     })
   })
 
-  return layoutById
-}
-
-function setupGraph() {
-  const layoutById = createGraphLayout()
-
-  graphNodes = graphModel.nodes.map((node, index) => {
-    const layout = layoutById.get(node.id) || { ...clusterAnchor(node.group), isHub: false }
-    const motionPhase = index * 0.91 + node.label.length * 0.17
-
-    return {
-      ...node,
-      x: layout.x,
-      y: layout.y,
-      baseHomeX: layout.x,
-      baseHomeY: layout.y,
-      homeX: layout.x,
-      homeY: layout.y,
-      motionPhase,
-      motionRadius: layout.isHub ? 5.5 : 10 + (index % 4) * 1.8,
-      motionSpeed: layout.isHub ? 0.38 : 0.54 + (index % 5) * 0.04,
+  gNodes = model.nodes.map((n, index) => {
+    const p = placed.get(n.id)
+    const g = {
+      ...n,
+      x: p.x,
+      y: p.y,
+      bx: p.x,
+      by: p.y,
+      hx: p.x,
+      hy: p.y,
       vx: 0,
       vy: 0,
-      isHub: layout.isHub,
-      radius: 3.1 + node.weight * (layout.isHub ? 3.8 : 3.1),
+      hub: p.hub,
+      r: 3 + n.weight * (p.hub ? 4.4 : 3.3),
+      phase: index * 0.91 + n.label.length * 0.17,
+      depth: depths.get(n.id) ?? 3,
+      appear: 0,
     }
+    nodeById.set(n.id, g)
+    return g
   })
 
-  const nodesById = new Map(graphNodes.map((node) => [node.id, node]))
-
-  graphEdges = graphModel.edges
-    .map((edge) => ({
-      ...edge,
-      sourceNode: nodesById.get(edge.source),
-      targetNode: nodesById.get(edge.target),
-    }))
-    .filter((edge) => edge.sourceNode && edge.targetNode)
+  const byId = new Map(gNodes.map((n) => [n.id, n]))
+  gEdges = model.edges.map((e, i) => ({
+    ...e,
+    a: byId.get(e.source),
+    b: byId.get(e.target),
+    ambient: i % 7 === 0,
+    offset: (i * 0.137) % 1,
+  }))
 }
 
-function updateLivingHomes(time) {
-  const tick = time / 1000
+let dragged = null
 
-  graphNodes.forEach((node) => {
-    const radius = node.motionRadius
-    const xMotion = Math.cos(tick * node.motionSpeed + node.motionPhase) * radius
-    const yMotion =
-      Math.sin(tick * node.motionSpeed * 0.74 + node.motionPhase * 1.17) * radius * 0.62
-
-    node.homeX = clamp(node.baseHomeX + xMotion, 24, width - 24)
-    node.homeY = clamp(node.baseHomeY + yMotion, 24, height - 24)
-  })
-}
-
-function resizeCanvas() {
-  if (!stageRef.value || !canvasRef.value) {
-    return
+function simulate(dt, time) {
+  const t = time / 1000
+  for (const n of gNodes) {
+    const amp = n.hub ? 4 : 8
+    n.hx = n.bx + Math.cos(t * 0.45 + n.phase) * amp
+    n.hy = n.by + Math.sin(t * 0.36 + n.phase * 1.2) * amp * 0.7
   }
 
-  const rect = stageRef.value.getBoundingClientRect()
-  const nextWidth = Math.max(320, Math.floor(rect.width))
-  const nextHeight = Math.max(360, Math.floor(rect.height))
-  const pixelRatio = Math.min(window.devicePixelRatio || 1, 2)
-
-  width = nextWidth
-  height = nextHeight
-  canvasRef.value.width = Math.floor(width * pixelRatio)
-  canvasRef.value.height = Math.floor(height * pixelRatio)
-  canvasContext = canvasRef.value.getContext('2d')
-  canvasContext.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0)
-
-  activeNode.value = null
-  setupGraph()
-  drawGraph(performance.now())
-}
-
-function updateGraph(delta, time) {
-  updateLivingHomes(time)
-
-  graphEdges.forEach((edge) => {
-    const dx = edge.targetNode.x - edge.sourceNode.x
-    const dy = edge.targetNode.y - edge.sourceNode.y
-    const distance = Math.hypot(dx, dy) || 1
-    const homeDx = edge.targetNode.homeX - edge.sourceNode.homeX
-    const homeDy = edge.targetNode.homeY - edge.sourceNode.homeY
-    const targetDistance = Math.hypot(homeDx, homeDy) || Math.min(width, height) * 0.08
-    const force =
-      (distance - targetDistance) *
-      (edge.sourceNode.group === edge.targetNode.group ? 0.0008 : 0.00018)
-    const fx = (dx / distance) * force
-    const fy = (dy / distance) * force
-
-    if (edge.sourceNode !== draggedNode) {
-      edge.sourceNode.vx += fx
-      edge.sourceNode.vy += fy
+  for (const e of gEdges) {
+    const dx = e.b.x - e.a.x
+    const dy = e.b.y - e.a.y
+    const d = Math.hypot(dx, dy) || 1
+    const rest = Math.hypot(e.b.hx - e.a.hx, e.b.hy - e.a.hy) || 60
+    const f = (d - rest) * (e.a.group === e.b.group ? 0.0009 : 0.0002)
+    const fx = (dx / d) * f
+    const fy = (dy / d) * f
+    if (e.a !== dragged) {
+      e.a.vx += fx
+      e.a.vy += fy
     }
-
-    if (edge.targetNode !== draggedNode) {
-      edge.targetNode.vx -= fx
-      edge.targetNode.vy -= fy
+    if (e.b !== dragged) {
+      e.b.vx -= fx
+      e.b.vy -= fy
     }
-  })
+  }
 
-  for (let index = 0; index < graphNodes.length; index += 1) {
-    for (let otherIndex = index + 1; otherIndex < graphNodes.length; otherIndex += 1) {
-      const node = graphNodes[index]
-      const otherNode = graphNodes[otherIndex]
-      const dx = otherNode.x - node.x
-      const dy = otherNode.y - node.y
-      const distance = Math.max(Math.hypot(dx, dy), 1)
-      const minimumDistance =
-        node.radius + otherNode.radius + (node.group === otherNode.group ? 14 : 24)
-
-      if (distance >= minimumDistance) {
-        continue
+  for (let i = 0; i < gNodes.length; i++) {
+    const a = gNodes[i]
+    for (let j = i + 1; j < gNodes.length; j++) {
+      const b = gNodes[j]
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const min = a.r + b.r + (a.group === b.group ? 14 : 22)
+      if (Math.abs(dx) > min || Math.abs(dy) > min) continue
+      const d = Math.max(Math.hypot(dx, dy), 1)
+      if (d >= min) continue
+      const f = (min - d) * 0.016
+      const fx = (dx / d) * f
+      const fy = (dy / d) * f
+      if (a !== dragged) {
+        a.vx -= fx
+        a.vy -= fy
       }
-
-      const force = (minimumDistance - distance) * 0.014
-      const fx = (dx / distance) * force
-      const fy = (dy / distance) * force
-
-      if (node !== draggedNode) {
-        node.vx -= fx
-        node.vy -= fy
-      }
-
-      if (otherNode !== draggedNode) {
-        otherNode.vx += fx
-        otherNode.vy += fy
+      if (b !== dragged) {
+        b.vx += fx
+        b.vy += fy
       }
     }
   }
 
-  graphNodes.forEach((node) => {
-    if (node === draggedNode) {
-      return
-    }
-
-    const homePull = node.isHub ? 0.055 : 0.044
-
-    node.vx += (node.homeX - node.x) * homePull
-    node.vy += (node.homeY - node.y) * homePull
-    node.vx *= 0.68
-    node.vy *= 0.68
-    node.vx = clamp(node.vx, -7, 7)
-    node.vy = clamp(node.vy, -7, 7)
-    node.x += node.vx * delta
-    node.y += node.vy * delta
-    node.x = clamp(node.x, 18, width - 18)
-    node.y = clamp(node.y, 18, height - 18)
-  })
-}
-
-function drawGraph(time) {
-  if (!canvasContext) {
-    return
-  }
-
-  const activeId = activeNode.value?.id
-
-  canvasContext.clearRect(0, 0, width, height)
-  drawBackground(time)
-  drawClusterGuides(time)
-
-  graphEdges.forEach((edge) => {
-    const connected = activeId && (edge.source === activeId || edge.target === activeId)
-
-    drawEdge(edge, connected)
-  })
-
-  graphNodes.forEach((node) => {
-    drawNode(node, time, activeId === node.id)
-  })
-}
-
-function drawBackground(time) {
-  const gridShift = reduceMotion ? 0 : (time / 85) % 44
-  const gradient = canvasContext.createRadialGradient(
-    width * 0.5,
-    height * 0.42,
-    20,
-    width * 0.5,
-    height * 0.5,
-    Math.max(width, height) * 0.72,
-  )
-
-  gradient.addColorStop(0, 'rgba(16, 24, 20, 0.98)')
-  gradient.addColorStop(0.55, 'rgba(8, 12, 11, 0.98)')
-  gradient.addColorStop(1, 'rgba(3, 5, 4, 1)')
-  canvasContext.fillStyle = gradient
-  canvasContext.fillRect(0, 0, width, height)
-
-  canvasContext.strokeStyle = 'rgba(132, 255, 180, 0.055)'
-  canvasContext.lineWidth = 1
-
-  for (let x = -44 + gridShift; x < width + 44; x += 44) {
-    canvasContext.beginPath()
-    canvasContext.moveTo(x, 0)
-    canvasContext.lineTo(x, height)
-    canvasContext.stroke()
-  }
-
-  for (let y = -44 + gridShift * 0.62; y < height + 44; y += 44) {
-    canvasContext.beginPath()
-    canvasContext.moveTo(0, y)
-    canvasContext.lineTo(width, y)
-    canvasContext.stroke()
+  for (const n of gNodes) {
+    if (n === dragged) continue
+    const pull = n.hub ? 0.05 : 0.04
+    n.vx = Math.max(-7, Math.min(7, (n.vx + (n.hx - n.x) * pull) * 0.7))
+    n.vy = Math.max(-7, Math.min(7, (n.vy + (n.hy - n.y) * pull) * 0.7))
+    n.x += n.vx * dt
+    n.y += n.vy * dt
   }
 }
 
-function drawClusterGuides(time) {
-  clusterMeta
-    .filter((cluster) => cluster.id !== 'core')
-    .forEach((cluster) => {
-      const anchor = clusterAnchor(cluster.id)
-      const color = hexToRgb(cluster.color)
-      const nodeCount = clusterSummaries.find((summary) => summary.id === cluster.id)?.count || 1
-      const pulse = reduceMotion ? 0 : Math.sin(time / 950 + cluster.orbitStart) * 2.8
-      const radius = clusterSpread(cluster.id, nodeCount) + 20 + pulse
+/* ------------------------------------------------------------------ */
+/* Camera                                                              */
+/* ------------------------------------------------------------------ */
+const toScreen = (x, y) => [x * camera.k + camera.tx, y * camera.k + camera.ty]
+const toWorld = (sx, sy) => [(sx - camera.tx) / camera.k, (sy - camera.ty) / camera.k]
 
-      canvasContext.beginPath()
-      canvasContext.arc(anchor.x, anchor.y, radius, 0, fullCircle)
-      canvasContext.strokeStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${reduceMotion ? 0.08 : 0.1})`
-      canvasContext.lineWidth = 1
-      canvasContext.setLineDash([3, 9])
-      canvasContext.stroke()
-      canvasContext.setLineDash([])
-    })
+function fitView() {
+  // Immersive mode reserves room for the floating nav/HUD (top) and legend (bottom).
+  const top = props.immersive ? (width < 760 ? 200 : 150) : 60
+  const bottom = props.immersive ? (width < 760 ? 120 : 110) : 90
+  const usable = Math.max(200, height - top - bottom)
+  fitK = Math.min(width / WORLD_W, usable / WORLD_H) * 0.96
+  camera.k = fitK
+  camera.tx = (width - WORLD_W * fitK) / 2
+  camera.ty = top + (usable - WORLD_H * fitK) / 2
+  needsDraw = true
 }
 
-function drawEdge(edge, connected) {
-  const sourceColor = hexToRgb(clusterColor(edge.sourceNode.group))
-  const targetColor = hexToRgb(clusterColor(edge.targetNode.group))
-  const gradient = canvasContext.createLinearGradient(
-    edge.sourceNode.x,
-    edge.sourceNode.y,
-    edge.targetNode.x,
-    edge.targetNode.y,
-  )
-
-  gradient.addColorStop(
-    0,
-    `rgba(${sourceColor.r}, ${sourceColor.g}, ${sourceColor.b}, ${connected ? 0.72 : 0.14})`,
-  )
-  gradient.addColorStop(
-    1,
-    `rgba(${targetColor.r}, ${targetColor.g}, ${targetColor.b}, ${connected ? 0.72 : 0.11})`,
-  )
-
-  canvasContext.beginPath()
-  canvasContext.moveTo(edge.sourceNode.x, edge.sourceNode.y)
-  canvasContext.lineTo(edge.targetNode.x, edge.targetNode.y)
-  canvasContext.strokeStyle = gradient
-  canvasContext.lineWidth = connected ? 1.45 : 0.58
-  canvasContext.stroke()
-}
-
-function drawNode(node, time, selected) {
-  const color = hexToRgb(clusterColor(node.group))
-  const pulse = reduceMotion ? 0 : Math.sin(time / 520 + node.x * 0.01) * 0.9
-  const radius = node.radius + (selected ? 3 : pulse * 0.24)
-
-  canvasContext.beginPath()
-  canvasContext.arc(node.x, node.y, radius * 2.6, 0, Math.PI * 2)
-  canvasContext.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${selected ? 0.15 : 0.055})`
-  canvasContext.fill()
-
-  canvasContext.beginPath()
-  canvasContext.arc(node.x, node.y, radius, 0, Math.PI * 2)
-  canvasContext.fillStyle = `rgba(${color.r}, ${color.g}, ${color.b}, ${selected ? 1 : 0.86})`
-  canvasContext.fill()
-
-  canvasContext.beginPath()
-  canvasContext.arc(node.x, node.y, Math.max(1.6, radius * 0.32), 0, Math.PI * 2)
-  canvasContext.fillStyle = 'rgba(3, 5, 4, 0.74)'
-  canvasContext.fill()
-
-  if (node.isHub || selected) {
-    drawNodeLabel(node, selected)
+let camAnim = 0
+function animateCamera(target, duration = 700) {
+  cancelAnimationFrame(camAnim)
+  const from = { ...camera }
+  const start = performance.now()
+  const ease = (t) => 1 - Math.pow(1 - t, 4)
+  const tick = (now) => {
+    const t = env.reducedMotion ? 1 : Math.min(1, (now - start) / duration)
+    const e = ease(t)
+    camera.k = from.k + (target.k - from.k) * e
+    camera.tx = from.tx + (target.tx - from.tx) * e
+    camera.ty = from.ty + (target.ty - from.ty) * e
+    needsDraw = true
+    if (t < 1) camAnim = requestAnimationFrame(tick)
   }
+  camAnim = requestAnimationFrame(tick)
 }
 
-function drawNodeLabel(node, selected) {
-  const offset = node.radius + 9
-  const labelDirection = node.homeX > width * 0.72 ? -1 : 1
-
-  canvasContext.font = selected
-    ? '900 12px "SFMono-Regular", Consolas, monospace'
-    : '850 10px "SFMono-Regular", Consolas, monospace'
-  canvasContext.textBaseline = 'middle'
-  canvasContext.textAlign = labelDirection < 0 ? 'right' : 'left'
-  canvasContext.fillStyle = selected ? '#f5fff7' : 'rgba(245, 255, 247, 0.72)'
-  canvasContext.fillText(node.label, node.x + offset * labelDirection, node.y)
-  canvasContext.textAlign = 'left'
+function zoomAt(factor, sx = width / 2, sy = height / 2, animate = true) {
+  const k = Math.max(fitK * 0.5, Math.min(fitK * 4, camera.k * factor))
+  const [wx, wy] = toWorld(sx, sy)
+  const target = { k, tx: sx - wx * k, ty: sy - wy * k }
+  if (animate) animateCamera(target, 380)
+  else Object.assign(camera, target)
+  needsDraw = true
 }
 
-function animate(time) {
-  const elapsed = lastFrameTime ? Math.min((time - lastFrameTime) / 16.67, 2.4) : 1
+const zoomBy = (factor) => zoomAt(factor)
 
-  lastFrameTime = time
-
-  if (!reduceMotion) {
-    updateGraph(elapsed, time)
-  }
-
-  drawGraph(time)
-  animationFrame = window.requestAnimationFrame(animate)
+function resetView() {
+  const prev = { ...camera }
+  fitView()
+  const target = { ...camera }
+  Object.assign(camera, prev)
+  animateCamera(target)
+  clearSelection()
 }
 
-function handlePointerDown(event) {
-  const point = getPoint(event)
-  const node = findNode(point.x, point.y)
-
-  if (!node) {
-    return
-  }
-
-  draggedNode = node
-  activeNode.value = node
-  tooltip.value = tooltipPoint(point)
-  stageRef.value?.setPointerCapture(event.pointerId)
+function focusNode(n) {
+  const k = Math.max(camera.k, fitK * 1.6)
+  const panelOffset = props.immersive && width > 900 ? -150 : 0
+  animateCamera({ k, tx: width / 2 + panelOffset - n.x * k, ty: height / 2 - n.y * k })
 }
 
-function handlePointerMove(event) {
-  const point = getPoint(event)
-
-  if (draggedNode) {
-    draggedNode.x = clamp(point.x, 18, width - 18)
-    draggedNode.y = clamp(point.y, 18, height - 18)
-    draggedNode.vx = 0
-    draggedNode.vy = 0
-  }
-
-  activeNode.value = draggedNode || findNode(point.x, point.y)
-  tooltip.value = tooltipPoint(point)
-}
-
-function handlePointerUp(event) {
-  draggedNode = null
-  stageRef.value?.releasePointerCapture(event.pointerId)
-}
-
-function handlePointerLeave() {
-  if (!draggedNode) {
-    activeNode.value = null
-  }
-}
-
-function getPoint(event) {
-  const rect = canvasRef.value.getBoundingClientRect()
-
-  return {
-    x: event.clientX - rect.left,
-    y: event.clientY - rect.top,
-  }
-}
-
-function tooltipPoint(point) {
-  const x = clamp(point.x + 18, 12, width - 210)
-  const y = clamp(point.y + 18, 12, height - 88)
-
-  return { x, y }
-}
-
-function findNode(x, y) {
-  let nearest = null
-  let nearestDistance = Infinity
-
-  graphNodes.forEach((node) => {
-    const distance = Math.hypot(node.x - x, node.y - y)
-
-    if (distance < node.radius + 9 && distance < nearestDistance) {
-      nearest = node
-      nearestDistance = distance
-    }
-  })
-
-  return nearest
-}
-
-function clamp(value, min, max) {
-  return Math.min(Math.max(value, min), max)
-}
-
+/* ------------------------------------------------------------------ */
+/* Rendering                                                           */
+/* ------------------------------------------------------------------ */
 function hexToRgb(hex) {
-  const value = hex.replace('#', '')
-  const number = Number.parseInt(value, 16)
+  const v = Number.parseInt(hex.replace('#', ''), 16)
+  return `${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255}`
+}
 
-  return {
-    r: (number >> 16) & 255,
-    g: (number >> 8) & 255,
-    b: number & 255,
+function sprite(color) {
+  if (sprites.has(color)) return sprites.get(color)
+  const s = document.createElement('canvas')
+  s.width = s.height = 64
+  const c = s.getContext('2d')
+  const g = c.createRadialGradient(32, 32, 0, 32, 32, 32)
+  const rgb = hexToRgb(color)
+  g.addColorStop(0, `rgba(${rgb}, 0.55)`)
+  g.addColorStop(0.35, `rgba(${rgb}, 0.16)`)
+  g.addColorStop(1, `rgba(${rgb}, 0)`)
+  c.fillStyle = g
+  c.fillRect(0, 0, 64, 64)
+  sprites.set(color, s)
+  return s
+}
+
+function focusSet() {
+  const focus = selected.value || hovered.value
+  if (!focus) return null
+  const set = new Set(adjacency.get(focus.id))
+  set.add(focus.id)
+  return set
+}
+
+const visibleNode = (n) => !hiddenClusters.has(n.group)
+const appearOf = (n, time) => {
+  if (env.reducedMotion) return 1
+  if (!introStart) return 0
+  const t = (time - introStart - n.depth * 260 - (n.phase % 1) * 220) / 700
+  return Math.max(0, Math.min(1, t))
+}
+
+function draw(time) {
+  if (!ctx) return
+  const focus = focusSet()
+  const focusId = (selected.value || hovered.value)?.id
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+  ctx.clearRect(0, 0, width, height)
+
+  // Backdrop
+  const bg = ctx.createRadialGradient(width * 0.5, height * 0.45, 10, width * 0.5, height * 0.5, Math.max(width, height) * 0.75)
+  bg.addColorStop(0, '#0d1220')
+  bg.addColorStop(0.6, '#07090f')
+  bg.addColorStop(1, '#030407')
+  ctx.fillStyle = bg
+  ctx.fillRect(0, 0, width, height)
+
+  // Screen-space grid that pans with the camera
+  const step = 48 * (camera.k / fitK)
+  if (step > 12) {
+    ctx.strokeStyle = 'rgba(150, 170, 255, 0.05)'
+    ctx.lineWidth = 1
+    ctx.beginPath()
+    for (let x = ((camera.tx % step) + step) % step; x < width; x += step) {
+      ctx.moveTo(x, 0)
+      ctx.lineTo(x, height)
+    }
+    for (let y = ((camera.ty % step) + step) % step; y < height; y += step) {
+      ctx.moveTo(0, y)
+      ctx.lineTo(width, y)
+    }
+    ctx.stroke()
+  }
+
+  const [cx, cy] = toScreen(600, 410)
+
+  // Radar rings + sweep around the core
+  ctx.strokeStyle = 'rgba(185, 205, 255, 0.07)'
+  ctx.setLineDash([2, 6])
+  for (let r = 1; r <= 4; r++) {
+    ctx.beginPath()
+    ctx.arc(cx, cy, r * 120 * camera.k, 0, Math.PI * 2)
+    ctx.stroke()
+  }
+  ctx.setLineDash([])
+  if (!env.reducedMotion && ctx.createConicGradient) {
+    const sweep = ctx.createConicGradient((time / 2600) % (Math.PI * 2), cx, cy)
+    sweep.addColorStop(0, 'rgba(111, 143, 255, 0.10)')
+    sweep.addColorStop(0.08, 'rgba(111, 143, 255, 0)')
+    sweep.addColorStop(1, 'rgba(111, 143, 255, 0)')
+    ctx.fillStyle = sweep
+    ctx.beginPath()
+    ctx.arc(cx, cy, 480 * camera.k, 0, Math.PI * 2)
+    ctx.fill()
+  }
+
+  // Cluster guides
+  ctx.font = `500 ${Math.max(9, 10 * Math.min(1.4, camera.k / fitK))}px "JetBrains Mono", monospace`
+  ctx.textAlign = 'center'
+  clusterMeta.forEach((c) => {
+    if (c.id === 'core') return
+    const [x, y] = toScreen(c.ax, c.ay)
+    const rgb = hexToRgb(c.color)
+    const hidden = hiddenClusters.has(c.id)
+    ctx.strokeStyle = `rgba(${rgb}, ${hidden ? 0.03 : 0.12})`
+    ctx.setLineDash([3, 9])
+    ctx.beginPath()
+    ctx.arc(x, y, 165 * camera.k, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.setLineDash([])
+    ctx.fillStyle = `rgba(${rgb}, ${hidden ? 0.15 : 0.5})`
+    ctx.fillText(c.label.toUpperCase(), x, y - 165 * camera.k - 8)
+  })
+
+  // Edges
+  for (const e of gEdges) {
+    const va = visibleNode(e.a) && visibleNode(e.b)
+    const ap = Math.min(appearOf(e.a, time), appearOf(e.b, time))
+    if (!ap) continue
+    const lit = focus && focusId && (e.a.id === focusId || e.b.id === focusId)
+    let alpha = lit ? 0.75 : focus ? 0.04 : 0.16
+    if (!va) alpha = 0.02
+    const [ax, ay] = toScreen(e.a.x, e.a.y)
+    const [bx, by] = toScreen(e.b.x, e.b.y)
+    const color = lit ? hexToRgb(clusterColor(e.a.id === focusId ? e.b.group : e.a.group)) : '200, 212, 240'
+    ctx.strokeStyle = `rgba(${color}, ${(alpha * ap).toFixed(3)})`
+    ctx.lineWidth = lit ? 1.4 : 0.7
+    ctx.beginPath()
+    ctx.moveTo(ax, ay)
+    ctx.lineTo(ax + (bx - ax) * ap, ay + (by - ay) * ap)
+    ctx.stroke()
+
+    // Data pulses
+    if (!env.reducedMotion && va && ap === 1 && (lit || (!focus && e.ambient))) {
+      const p = (time / (lit ? 1100 : 2600) + e.offset) % 1
+      const dir = lit && e.b.id === focusId ? 1 - p : p
+      ctx.fillStyle = lit ? `rgba(${color}, 0.95)` : 'rgba(185, 205, 255, 0.55)'
+      ctx.beginPath()
+      ctx.arc(ax + (bx - ax) * dir, ay + (by - ay) * dir, lit ? 2.2 : 1.4, 0, Math.PI * 2)
+      ctx.fill()
+    }
+  }
+
+  // Nodes
+  const showAllLabels = camera.k / fitK > 1.35
+  ctx.textBaseline = 'middle'
+  for (const n of gNodes) {
+    const ap = appearOf(n, time)
+    if (!ap) continue
+    const visible = visibleNode(n)
+    const inFocus = !focus || focus.has(n.id)
+    const isFocus = n.id === focusId
+    const dim = !visible ? 0.08 : inFocus ? 1 : 0.18
+    const [x, y] = toScreen(n.x, n.y)
+    const scale = Math.min(1.5, camera.k / fitK) ** 0.6
+    const r = n.r * scale * (0.4 + ap * 0.6) * (isFocus ? 1.25 : 1)
+    const color = clusterColor(n.group)
+    const rgb = hexToRgb(color)
+
+    ctx.globalAlpha = dim * ap
+    const glow = r * (isFocus ? 7 : n.hub ? 5 : 3.6)
+    ctx.drawImage(sprite(color), x - glow, y - glow, glow * 2, glow * 2)
+
+    ctx.fillStyle = `rgba(${rgb}, 0.92)`
+    ctx.beginPath()
+    ctx.arc(x, y, r, 0, Math.PI * 2)
+    ctx.fill()
+    ctx.fillStyle = 'rgba(5, 7, 12, 0.8)'
+    ctx.beginPath()
+    ctx.arc(x, y, Math.max(1.2, r * 0.34), 0, Math.PI * 2)
+    ctx.fill()
+
+    if (n.hub || isFocus) {
+      ctx.strokeStyle = `rgba(${rgb}, ${isFocus ? 0.9 : 0.45})`
+      ctx.lineWidth = 1
+      ctx.setLineDash([3, 4])
+      ctx.lineDashOffset = env.reducedMotion ? 0 : -time / 60
+      ctx.beginPath()
+      ctx.arc(x, y, r + 6, 0, Math.PI * 2)
+      ctx.stroke()
+      ctx.setLineDash([])
+    }
+
+    const labelled = n.hub || isFocus || (focus && inFocus) || showAllLabels
+    if (labelled && visible) {
+      const right = x < width * 0.78
+      ctx.textAlign = right ? 'left' : 'right'
+      ctx.font = isFocus
+        ? '700 12px "JetBrains Mono", monospace'
+        : n.hub
+          ? '600 11px "JetBrains Mono", monospace'
+          : '500 10px "JetBrains Mono", monospace'
+      ctx.fillStyle = isFocus ? '#ffffff' : `rgba(238, 240, 244, ${n.hub ? 0.85 : 0.68})`
+      ctx.fillText(n.label, x + (r + 10) * (right ? 1 : -1), y)
+    }
+    ctx.globalAlpha = 1
+  }
+  needsDraw = false
+  if (zoomK.value !== camera.k) zoomK.value = camera.k
+}
+
+function loop(time) {
+  if (!running) return
+  const dt = lastTime ? Math.min((time - lastTime) / 16.67, 2.5) : 1
+  lastTime = time
+  const intro = introStart && time - introStart < 4000
+  if (!env.reducedMotion) {
+    simulate(dt, time)
+    draw(time)
+  } else if (needsDraw || intro) {
+    draw(time)
+  }
+  frame = requestAnimationFrame(loop)
+}
+
+function start() {
+  if (running || !inView || !env.pageVisible) return
+  running = true
+  lastTime = 0
+  frame = requestAnimationFrame(loop)
+}
+
+function stop() {
+  running = false
+  cancelAnimationFrame(frame)
+}
+
+function resize() {
+  const stage = stageRef.value
+  const canvas = canvasRef.value
+  if (!stage || !canvas) return
+  const rect = stage.getBoundingClientRect()
+  width = Math.max(300, Math.floor(rect.width))
+  height = Math.max(320, Math.floor(rect.height))
+  dpr = Math.min(window.devicePixelRatio || 1, env.lowPower ? 1.25 : 2)
+  canvas.width = Math.floor(width * dpr)
+  canvas.height = Math.floor(height * dpr)
+  ctx = canvas.getContext('2d')
+  fitView()
+  draw(performance.now())
+}
+
+/* ------------------------------------------------------------------ */
+/* Interaction                                                         */
+/* ------------------------------------------------------------------ */
+const pointers = new Map()
+let panStart = null
+let pinchStart = null
+let moved = false
+let downOnCanvas = false
+
+const localPoint = (event) => {
+  const rect = canvasRef.value.getBoundingClientRect()
+  return [event.clientX - rect.left, event.clientY - rect.top]
+}
+
+function hitTest(sx, sy) {
+  const [wx, wy] = toWorld(sx, sy)
+  let best = null
+  let bestD = Infinity
+  for (const n of gNodes) {
+    if (!visibleNode(n)) continue
+    const d = Math.hypot(n.x - wx, n.y - wy)
+    const reach = n.r + 10 / camera.k
+    if (d < reach && d < bestD) {
+      best = n
+      bestD = d
+    }
+  }
+  return best
+}
+
+function onPointerDown(event) {
+  downOnCanvas = event.target === canvasRef.value
+  if (!downOnCanvas) return
+  const [sx, sy] = localPoint(event)
+  pointers.set(event.pointerId, { x: sx, y: sy })
+  moved = false
+
+  if (pointers.size === 2) {
+    const [p1, p2] = [...pointers.values()]
+    pinchStart = { d: Math.hypot(p1.x - p2.x, p1.y - p2.y), k: camera.k, mx: (p1.x + p2.x) / 2, my: (p1.y + p2.y) / 2 }
+    dragged = null
+    panStart = null
+    return
+  }
+
+  const node = hitTest(sx, sy)
+  if (node) dragged = node
+  else panStart = { x: sx, y: sy, tx: camera.tx, ty: camera.ty }
+  stageRef.value.setPointerCapture?.(event.pointerId)
+}
+
+function onPointerMove(event) {
+  const [sx, sy] = localPoint(event)
+  const [wx, wy] = toWorld(sx, sy)
+  coords.x = String(Math.round(wx)).padStart(3, '0')
+  coords.y = String(Math.round(wy)).padStart(3, '0')
+
+  if (pointers.has(event.pointerId)) {
+    const prev = pointers.get(event.pointerId)
+    if (Math.hypot(prev.x - sx, prev.y - sy) > 3) moved = true
+    pointers.set(event.pointerId, { x: sx, y: sy })
+  }
+
+  if (pinchStart && pointers.size === 2) {
+    const [p1, p2] = [...pointers.values()]
+    const d = Math.hypot(p1.x - p2.x, p1.y - p2.y)
+    const k = Math.max(fitK * 0.5, Math.min(fitK * 4, pinchStart.k * (d / pinchStart.d)))
+    const [mwx, mwy] = toWorld(pinchStart.mx, pinchStart.my)
+    camera.k = k
+    camera.tx = pinchStart.mx - mwx * k
+    camera.ty = pinchStart.my - mwy * k
+    needsDraw = true
+    return
+  }
+
+  if (dragged && moved) {
+    dragged.x = wx
+    dragged.y = wy
+    dragged.vx = dragged.vy = 0
+    hovered.value = dragged
+    needsDraw = true
+  } else if (panStart) {
+    camera.tx = panStart.tx + (sx - panStart.x)
+    camera.ty = panStart.ty + (sy - panStart.y)
+    needsDraw = true
+  } else if (event.pointerType === 'mouse') {
+    const hit = hitTest(sx, sy)
+    if (hit !== hovered.value) {
+      hovered.value = hit
+      needsDraw = true
+    }
+  }
+
+  if (hovered.value) {
+    tooltip.x = Math.min(sx + 18, width - 240)
+    tooltip.y = Math.min(sy + 18, height - 120)
   }
 }
 
-function handleMotionChange(event) {
-  reduceMotion = event.matches
+function onPointerUp(event) {
+  const [sx, sy] = localPoint(event)
+  const wasDrag = moved
+  pointers.delete(event.pointerId)
+  stageRef.value?.releasePointerCapture?.(event.pointerId)
+
+  if (pinchStart) {
+    if (pointers.size < 2) pinchStart = null
+    return
+  }
+
+  // Pointer capture retargets pointerup to the stage, so rely on where it started.
+  if (!wasDrag && downOnCanvas) {
+    const hit = hitTest(sx, sy)
+    if (hit) selectNode(hit)
+    else clearSelection()
+  }
+  dragged = null
+  panStart = null
+  downOnCanvas = false
 }
 
-function startGraph() {
-  motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)')
-  reduceMotion = motionQuery.matches
+function onPointerCancel(event) {
+  pointers.delete(event.pointerId)
+  dragged = null
+  panStart = null
+  pinchStart = null
+}
 
-  if (motionQuery.addEventListener) {
-    motionQuery.addEventListener('change', handleMotionChange)
-  } else {
-    motionQuery.addListener(handleMotionChange)
+function onPointerLeave() {
+  if (!dragged && !panStart) {
+    hovered.value = null
+    needsDraw = true
   }
+}
 
-  resizeCanvas()
+function onWheel(event) {
+  // In the compact (in-page) graph only ctrl/⌘ + wheel zooms, so page scrolling still works.
+  if (!props.immersive && !event.ctrlKey && !event.metaKey) return
+  event.preventDefault()
+  const [sx, sy] = localPoint(event)
+  zoomAt(Math.exp(-event.deltaY * 0.0015), sx, sy, false)
+}
 
-  if (window.ResizeObserver) {
-    resizeObserver = new ResizeObserver(resizeCanvas)
-    resizeObserver.observe(stageRef.value)
-  } else {
-    window.addEventListener('resize', resizeCanvas)
+function selectNode(node, moveCamera = false) {
+  const n = nodeById.get(node.id) || node
+  selected.value = n
+  hovered.value = null
+  needsDraw = true
+  if (moveCamera || props.immersive) focusNode(n)
+}
+
+function clearSelection() {
+  selected.value = null
+  needsDraw = true
+}
+
+function selectByQuery() {
+  const q = query.value.trim().toLowerCase()
+  if (!q) return
+  const match =
+    gNodes.find((n) => n.label.toLowerCase() === q) || gNodes.find((n) => n.label.toLowerCase().includes(q))
+  if (match) {
+    hiddenClusters.delete(match.group)
+    selectNode(match, true)
   }
+}
 
-  animationFrame = window.requestAnimationFrame(animate)
+function toggleCluster(id) {
+  if (hiddenClusters.has(id)) hiddenClusters.delete(id)
+  else hiddenClusters.add(id)
+  if (selected.value && hiddenClusters.has(selected.value.group)) clearSelection()
+  needsDraw = true
+}
+
+watch(
+  () => env.pageVisible,
+  (visible) => (visible ? start() : stop()),
+)
+
+const onKey = (event) => {
+  if (event.key === 'Escape' && selected.value) clearSelection()
 }
 
 onMounted(() => {
-  nextTick(startGraph)
+  setup()
+  resize()
+  resizeObserver = new ResizeObserver(() => resize())
+  resizeObserver.observe(stageRef.value)
+
+  io = new IntersectionObserver(
+    ([entry]) => {
+      inView = entry.isIntersecting
+      if (inView) {
+        whenBooted(() => {
+          if (!introStart) introStart = performance.now()
+        })
+        start()
+      } else {
+        stop()
+      }
+    },
+    { threshold: 0.05 },
+  )
+  io.observe(stageRef.value)
+  window.addEventListener('keydown', onKey)
+  document.fonts?.ready.then(() => (needsDraw = true))
 })
 
 onUnmounted(() => {
-  window.cancelAnimationFrame(animationFrame)
+  stop()
+  cancelAnimationFrame(camAnim)
   resizeObserver?.disconnect()
-  window.removeEventListener('resize', resizeCanvas)
-
-  if (motionQuery?.removeEventListener) {
-    motionQuery.removeEventListener('change', handleMotionChange)
-  } else {
-    motionQuery?.removeListener(handleMotionChange)
-  }
+  io?.disconnect()
+  window.removeEventListener('keydown', onKey)
 })
 </script>
 
 <style scoped>
-.systems-graph {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 240px;
-  gap: 18px;
-  align-items: stretch;
+.sg {
+  position: relative;
   height: 100%;
 }
 
-.systems-graph.immersive {
-  display: block;
-  min-height: 0;
-}
-
-.graph-stage {
+.sg-stage {
   position: relative;
-  height: clamp(380px, 52vw, 620px);
-  min-height: 0;
+  height: clamp(520px, 62vw, 700px);
   overflow: hidden;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-2);
   border-radius: 24px;
-  background: #030504;
+  background: #030407;
+  color: #eef0f4;
   box-shadow: var(--shadow);
-  touch-action: none;
+  touch-action: pan-y;
+  user-select: none;
 }
 
-.systems-graph.immersive .graph-stage {
+.immersive .sg-stage {
   height: 100%;
   border: 0;
   border-radius: 0;
   box-shadow: none;
+  touch-action: none;
 }
 
-.graph-stage canvas {
+.sg-stage canvas {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
 
-.graph-tooltip {
+/* HUD */
+.sg-hud {
   position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 2;
+  z-index: 3;
   display: grid;
-  gap: 4px;
-  width: 198px;
-  border: 1px solid rgba(132, 255, 180, 0.28);
-  border-radius: 14px;
-  background: rgba(6, 8, 7, 0.92);
-  padding: 11px 12px;
+  gap: 10px;
   pointer-events: none;
-  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42);
 }
 
-.graph-tooltip span {
-  color: var(--green);
-  font-family: var(--mono-font);
-  font-size: 0.68rem;
-  font-weight: 900;
+.sg-hud > * {
+  pointer-events: auto;
+}
+
+.sg-hud-tl {
+  top: 18px;
+  left: 20px;
+}
+
+.immersive .sg-hud-tl {
+  top: 96px;
+  left: var(--gutter);
+}
+
+.sg-kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #eef0f4;
+  font-size: 0.66rem;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
 }
 
-.graph-tooltip strong {
-  color: #f5fff7;
-  font-size: 0.92rem;
-  line-height: 1.08;
+.sg-stats {
+  display: flex;
+  gap: 16px;
+  color: #98a0ad;
+  font-size: 0.62rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 
-.graph-tooltip small {
-  color: var(--muted);
-  font-size: 0.78rem;
-  font-weight: 760;
+.sg-stats b {
+  color: #b9cdff;
+  font-weight: 700;
 }
 
-.graph-clusters {
-  display: grid;
-  align-content: start;
-  gap: 10px;
+.sg-hud-tr {
+  top: 18px;
+  right: 20px;
+  justify-items: end;
 }
 
-.graph-cluster {
-  display: grid;
-  grid-template-columns: 12px 1fr;
-  gap: 10px;
-  align-items: center;
-  min-height: 54px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: rgba(10, 15, 12, 0.82);
-  padding: 10px;
+.immersive .sg-hud-tr {
+  top: 96px;
+  right: var(--gutter);
 }
 
-.graph-cluster > span {
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  box-shadow: 0 0 22px currentColor;
-}
-
-.graph-cluster strong,
-.graph-cluster small {
-  display: block;
-}
-
-.graph-cluster strong {
-  color: #f5fff7;
-  font-size: 0.88rem;
-  font-weight: 900;
-}
-
-.graph-cluster small {
-  margin-top: 2px;
-  color: var(--muted);
+.sg-search input {
+  width: 200px;
+  border: 1px solid rgba(214, 224, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.8);
+  color: #eef0f4;
+  padding: 9px 14px;
   font-family: var(--mono-font);
   font-size: 0.72rem;
-  font-weight: 760;
+  backdrop-filter: blur(8px);
 }
 
-.sr-only {
+.sg-search input:focus {
+  border-color: #6f8fff;
+  outline: none;
+}
+
+.sg-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(214, 224, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.8);
+  padding: 4px;
+  backdrop-filter: blur(8px);
+}
+
+.sg-controls button {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #eef0f4;
+  font-size: 1rem;
+  transition: background-color 200ms ease;
+}
+
+.sg-controls button:hover,
+.sg-controls button:focus-visible {
+  background: rgba(214, 224, 255, 0.14);
+}
+
+.sg-zoom {
+  min-width: 44px;
+  color: #98a0ad;
+  font-size: 0.62rem;
+  text-align: center;
+}
+
+.sg-coords {
+  color: #5b6270;
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+}
+
+.sg-hud-bl {
+  bottom: 18px;
+  left: 20px;
+  max-width: min(560px, calc(100% - 40px));
+}
+
+.immersive .sg-hud-bl {
+  bottom: 28px;
+  left: var(--gutter);
+}
+
+.sg-legend-title {
+  color: #5b6270;
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.sg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.sg-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid rgba(214, 224, 255, 0.14);
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.78);
+  color: #c9ced8;
+  padding: 6px 10px;
+  font-size: 0.6rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  backdrop-filter: blur(8px);
+  transition:
+    opacity 300ms ease,
+    border-color 300ms ease;
+}
+
+.sg-legend-item:hover {
+  border-color: rgba(214, 224, 255, 0.4);
+}
+
+.sg-legend-item i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.sg-legend-item small {
+  color: #5b6270;
+  font-size: inherit;
+}
+
+.sg-legend-item.off {
+  opacity: 0.4;
+  text-decoration: line-through;
+}
+
+.sg-hint {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  right: 20px;
+  bottom: 20px;
+  z-index: 3;
+  color: #5b6270;
+  font-size: 0.58rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+
+.immersive .sg-hint {
+  right: var(--gutter);
+  bottom: 30px;
+}
+
+/* Tooltip */
+.sg-tooltip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  display: grid;
+  gap: 4px;
+  width: 220px;
+  border: 1px solid rgba(214, 224, 255, 0.18);
+  border-radius: 12px;
+  background: rgba(8, 10, 16, 0.92);
+  padding: 12px 14px;
+  pointer-events: none;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(10px);
+}
+
+.sg-tooltip span {
+  font-size: 0.58rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.sg-tooltip strong {
+  font-size: 0.95rem;
+  line-height: 1.15;
+}
+
+.sg-tooltip small {
+  color: #98a0ad;
+  font-size: 0.78rem;
+}
+
+.sg-tooltip em {
+  color: #5b6270;
+  font-size: 0.58rem;
+  font-style: normal;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* Inspector panel */
+.sg-panel {
+  position: absolute;
+  top: 70px;
+  right: 20px;
+  bottom: 60px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(320px, calc(100% - 40px));
   overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
+  border: 1px solid rgba(214, 224, 255, 0.18);
+  border-radius: 18px;
+  background: rgba(8, 10, 16, 0.9);
+  padding: 18px;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(14px);
 }
 
-@media (max-width: 860px) {
-  .systems-graph {
-    grid-template-columns: 1fr;
-  }
-
-  .graph-clusters {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+.immersive .sg-panel {
+  top: 200px;
+  right: var(--gutter);
+  bottom: 80px;
 }
 
-@media (max-width: 560px) {
-  .graph-stage {
-    height: 430px;
-    border-radius: 20px;
+.sg-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.62rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.sg-panel-close {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  place-items: center;
+  border: 1px solid rgba(214, 224, 255, 0.18);
+  border-radius: 50%;
+  background: transparent;
+  color: #eef0f4;
+}
+
+.sg-panel-close:hover,
+.sg-panel-close:focus-visible {
+  background: #eef0f4;
+  color: #050608;
+}
+
+.sg-panel h3 {
+  font-family: var(--display-font);
+  font-size: 1.25rem;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.sg-panel-summary {
+  color: #c9ced8;
+  font-size: 0.86rem;
+  line-height: 1.6;
+}
+
+.sg-panel-degree {
+  border-top: 1px solid rgba(214, 224, 255, 0.1);
+  padding-top: 12px;
+  color: #98a0ad;
+  font-size: 0.6rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.sg-panel-links {
+  display: grid;
+  gap: 4px;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sg-panel-links button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #c9ced8;
+  padding: 7px 8px;
+  font-size: 0.84rem;
+  text-align: left;
+  transition: background-color 200ms ease;
+}
+
+.sg-panel-links button:hover,
+.sg-panel-links button:focus-visible {
+  background: rgba(214, 224, 255, 0.08);
+  color: #fff;
+}
+
+.sg-panel-links i {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+
+.panel-enter-active,
+.panel-leave-active {
+  transition:
+    opacity 400ms ease,
+    transform 500ms var(--ease-out);
+}
+
+.panel-enter-from,
+.panel-leave-to {
+  opacity: 0;
+  transform: translateX(24px);
+}
+
+@media (max-width: 760px) {
+  .sg-hud-tr {
+    top: auto;
+    bottom: 18px;
+    right: 14px;
   }
 
-  .systems-graph.immersive .graph-stage {
-    height: 100%;
-    border-radius: 0;
+  .immersive .sg-hud-tr {
+    top: 150px;
+    bottom: auto;
+    right: var(--gutter);
   }
 
-  .graph-clusters {
-    grid-template-columns: 1fr;
+  .sg-coords,
+  .sg-hint {
+    display: none;
+  }
+
+  .sg-search input {
+    width: 150px;
+  }
+
+  .sg-hud-bl {
+    left: 14px;
+    bottom: 70px;
+  }
+
+  .immersive .sg-hud-bl {
+    bottom: 18px;
+  }
+
+  .sg-legend {
+    max-height: 66px;
+    overflow: hidden;
+  }
+
+  .sg-panel,
+  .immersive .sg-panel {
+    top: auto;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    width: auto;
+    max-height: 55%;
+  }
+
+  .panel-enter-from,
+  .panel-leave-to {
+    transform: translateY(24px);
   }
 }
 </style>

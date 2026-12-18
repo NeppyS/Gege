@@ -1,24 +1,127 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
   <head>
     <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <link rel="icon" href="/favicon.ico" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+    <title>Nephten Fajardo Ilon | Full-Stack Developer &amp; IT Systems Specialist</title>
     <meta
       name="description"
       content="Portfolio of Nephten Fajardo Ilon, a full-stack developer and IT systems specialist delivering ERP workflows, document-management fixes, POS support, reporting, and database-backed applications."
     />
-    <meta name="theme-color" content="#060807" />
-    <meta property="og:title" content="Nephten Fajardo Ilon | Full-Stack Developer & IT Systems Specialist" />
+    <meta name="author" content="Nephten Fajardo Ilon" />
+    <meta name="robots" content="index, follow" />
+    <link rel="canonical" href="https://nepmeister.netlify.app/" />
+    <meta name="theme-color" content="#050608" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#e8e9ec" media="(prefers-color-scheme: light)" />
+    <meta name="color-scheme" content="dark light" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Nephten Ilon — Systems Portfolio" />
+    <meta property="og:url" content="https://nepmeister.netlify.app/" />
+    <meta
+      property="og:title"
+      content="Nephten Fajardo Ilon | Full-Stack Developer & IT Systems Specialist"
+    />
     <meta
       property="og:description"
       content="Recent work includes ERP workflows and reporting, document-management fixes, POS technical support, Directus, MySQL, React, and TypeScript."
     />
-    <meta property="og:type" content="website" />
-    <title>Nephten Fajardo Ilon | Full-Stack Developer & IT Systems Specialist</title>
+    <meta property="og:image" content="https://nepmeister.netlify.app/og-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Nephten Fajardo Ilon — Full-Stack Developer & IT Systems Specialist" />
+    <meta property="og:locale" content="en_US" />
+
+    <!-- Twitter -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta
+      name="twitter:title"
+      content="Nephten Fajardo Ilon | Full-Stack Developer & IT Systems Specialist"
+    />
+    <meta
+      name="twitter:description"
+      content="ERP workflows, document-management fixes, POS technical support, and database-backed applications."
+    />
+    <meta name="twitter:image" content="https://nepmeister.netlify.app/og-image.jpg" />
+
+    <!-- Fonts: display / body / mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Manrope:wght@400;500;600;700&family=Unbounded:wght@400;600;800&display=swap"
+    />
+
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Person",
+        "name": "Nephten Fajardo Ilon",
+        "jobTitle": "Full-Stack Developer & IT Systems Specialist",
+        "worksFor": { "@type": "Organization", "name": "BR&V Company" },
+        "address": {
+          "@type": "PostalAddress",
+          "addressLocality": "Bacolod City",
+          "addressCountry": "PH"
+        },
+        "email": "mailto:nephtenilon@gmail.com",
+        "url": "https://nepmeister.netlify.app/",
+        "sameAs": [
+          "https://github.com/NeppyS",
+          "https://www.facebook.com/lnxexpl/",
+          "https://www.instagram.com/neppyx19/"
+        ],
+        "knowsAbout": [
+          "ERP systems",
+          "Document management systems",
+          "Point of sale systems",
+          "Full-stack development",
+          "Next.js",
+          "React",
+          "Vue",
+          "TypeScript",
+          "Directus",
+          "MySQL",
+          "Docker"
+        ]
+      }
+    </script>
+
+    <!-- Apply the saved theme before first paint to avoid a flash. -->
+    <script>
+      ;(function () {
+        try {
+          var t = localStorage.getItem('portfolio-theme')
+          if (t !== 'light' && t !== 'dark') t = 'dark'
+          document.documentElement.dataset.theme = t
+          document.documentElement.style.colorScheme = t
+        } catch (e) {}
+      })()
+    </script>
+    <style>
+      html { background: #050608; }
+      html[data-theme='light'] { background: #e8e9ec; }
+    </style>
   </head>
   <body>
     <div id="app"></div>
+    <noscript>
+      <main style="font-family: system-ui, sans-serif; color: #eef0f4; padding: 48px; max-width: 720px">
+        <h1>Nephten Fajardo Ilon</h1>
+        <p>Full-Stack Developer &amp; IT Systems Specialist — Bacolod City, Philippines.</p>
+        <p>
+          ERP workflows and reporting, document-management fixes, POS technical support, Directus,
+          MySQL, React, and TypeScript.
+        </p>
+        <p>
+          <a style="color: #9fb6ff" href="mailto:nephtenilon@gmail.com">nephtenilon@gmail.com</a> ·
+          <a style="color: #9fb6ff" href="https://github.com/NeppyS">GitHub</a>
+        </p>
+      </main>
+    </noscript>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

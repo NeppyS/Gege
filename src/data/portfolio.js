@@ -239,6 +239,7 @@ export const systems = [
     outcome: 'A custom Vue experience built without a portfolio template.',
     stack: ['Vue 3', 'Vite', 'Canvas API', 'CSS', 'Accessibility'],
     href: 'https://github.com/NeppyS/Gege',
+    live: 'https://nepmeister.netlify.app/',
     visual: ['Design', 'Build', 'Refine'],
   },
   {
@@ -259,4 +260,125 @@ export const contactReasons = [
   'Full-stack build',
   'Database checking',
   'Support / troubleshooting',
+]
+
+/*
+ * ---------------------------------------------------------------------------
+ * Redesign additions. Everything below is derived from the copy above — no new
+ * achievements, dates, or metrics are introduced.
+ * ---------------------------------------------------------------------------
+ */
+
+export const siteUrl = 'https://nepmeister.netlify.app'
+
+export const pageMeta = {
+  home: {
+    title: `${profile.name} | ${profile.role}`,
+    description:
+      'Portfolio of Nephten Fajardo Ilon, a full-stack developer and IT systems specialist delivering ERP workflows, document-management fixes, POS support, reporting, and database-backed applications.',
+  },
+  work: {
+    title: `Work — ${profile.name}`,
+    description:
+      'ERP platform development, KonekTaV POS technical support, document-management fixes, project cost reporting, and public frontend work.',
+  },
+  graph: {
+    title: `Systems Graph — ${profile.name}`,
+    description:
+      'An interactive knowledge graph connecting skills, tools, projects, and workflow steps across ERP, DMS, POS, and full-stack work.',
+  },
+  writing: {
+    title: `Writing — ${profile.name}`,
+    description: 'How I turn reported issues into stable workflows: field notes on tracing, fixing, and validating business systems.',
+  },
+  about: {
+    title: `About — ${profile.name}`,
+    description:
+      'Full-stack builder, systems fixer, and technical support partner based in Bacolod City, Philippines.',
+  },
+  contact: {
+    title: `Contact — ${profile.name}`,
+    description:
+      'Open to full-stack, frontend, backend, ERP, and IT systems opportunities — on-site, hybrid, or remote.',
+  },
+  photography: {
+    title: `Photography — ${profile.name}`,
+    description: 'Quiet frames around the work.',
+  },
+}
+
+/** Core capability modules shown on the home page. Text paraphrases existing copy. */
+export const capabilities = [
+  {
+    code: 'ERP',
+    title: 'ERP delivery',
+    text: 'Purchasing, inventory, accounting, projects, warehouses, and operational reporting in a modular internal ERP.',
+  },
+  {
+    code: 'DMS',
+    title: 'Document management',
+    text: 'Controlled documents, folders, access, metadata, history, retention, and administration — traced and fixed.',
+  },
+  {
+    code: 'POS',
+    title: 'POS technical support',
+    text: 'Reproducing reported issues and investigating synchronization, sales, and transaction behavior for daily store operations.',
+  },
+  {
+    code: 'FSD',
+    title: 'Full-stack development',
+    text: 'Next.js and React interfaces, TypeScript server actions, Directus extensions, exports, and print layouts.',
+  },
+  {
+    code: 'API',
+    title: 'APIs & backend',
+    text: 'REST APIs, Directus hooks and initialization logic, authentication, business logic, and data validation.',
+  },
+  {
+    code: 'SQL',
+    title: 'Databases',
+    text: 'MySQL and phpMyAdmin record review, data investigation, and practical data cleanup support.',
+  },
+  {
+    code: 'OPS',
+    title: 'IT systems support',
+    text: 'User assistance, issue reproduction, system testing, and clear communication while operations keep running.',
+  },
+  {
+    code: 'FIX',
+    title: 'Production troubleshooting',
+    text: 'Following the data through interface, API, backend, database, and configuration until the workflow is stable.',
+  },
+]
+
+/** Current role, summarised from the About copy. No dates are invented. */
+export const experience = [
+  {
+    company: 'BR&V Company',
+    role: 'IT Developer — Full-Stack & Systems Support',
+    period: 'Current',
+    location: profile.location,
+    summary:
+      'Develop and maintain ERP workflows across Next.js and React interfaces, TypeScript server actions, Directus extensions and APIs, MySQL records, and Docker environments.',
+    duties: [
+      'Improve purchasing and inventory flows across the ERP.',
+      'Build project-cost reports, styled Excel exports, and print layouts.',
+      'Maintain and debug the company document management system — documents, folders, permissions, metadata, history, and retention.',
+      'Provide technical support for KonekTaV POS: reproduce issues, investigate synchronization and transactions, check data, and test fixes.',
+      'Support the people who use these systems every day.',
+    ],
+    stack: ['Next.js', 'React', 'TypeScript', 'Directus', 'MySQL', 'Docker'],
+  },
+]
+
+export const marqueeWords = [
+  'ERP',
+  'Document Management',
+  'Point of Sale',
+  'Full-Stack',
+  'APIs',
+  'MySQL',
+  'Directus',
+  'Production Fixes',
+  'Technical Support',
 ]

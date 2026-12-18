@@ -1,104 +1,172 @@
 <template>
-  <div class="app-shell" :data-theme="theme">
-    <div class="ambient-lines" aria-hidden="true"></div>
+  <div class="app-shell" :data-page="activePage">
+    <BootLoader />
+    <ParticleField :theme="theme" :intensity="activePage === 'graph' ? 0.35 : 1" />
+    <div class="fx-vignette" aria-hidden="true"></div>
+    <div class="fx-scanlines" aria-hidden="true"></div>
+    <div class="fx-noise" aria-hidden="true"></div>
+    <CustomCursor />
+    <RouteCurtain ref="curtainRef" />
+
     <Navbar :active-page="activePage" :theme="theme" @toggle-theme="toggleTheme" />
 
     <main id="main-content" class="app-main">
-      <HomeView :active-page="activePage" :key="activePage" />
+      <component :is="pageComponent" :key="activePage" />
     </main>
 
-    <footer v-if="activePage !== 'graph'" class="site-footer">
-      <span>(c) {{ year }} {{ profile.shortName.toUpperCase() }} ILON</span>
-
-      <nav aria-label="Footer navigation">
-        <a v-for="link in footerLinks" :key="link.page" :href="link.href">
-          {{ link.name }}
-        </a>
-      </nav>
-    </footer>
+    <SiteFooter v-if="activePage !== 'graph'" :key="`footer-${activePage}`" />
   </div>
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref } from 'vue'
-import HomeView from './views/HomeView.vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import Navbar from './components/Navbar.vue'
-import { navLinks, profile } from './data/portfolio'
+import SiteFooter from './components/SiteFooter.vue'
+import ParticleField from './components/ParticleField.vue'
+import CustomCursor from './components/CustomCursor.vue'
+import BootLoader from './components/BootLoader.vue'
+import RouteCurtain from './components/RouteCurtain.vue'
+import HomePage from './views/HomePage.vue'
+import { navLinks, pageMeta, siteUrl } from './data/portfolio'
+import { env, refreshScroll, scrollToTop } from './composables/motion'
+
+// Route-level code splitting: only the home page ships in the entry chunk.
+const loaders = {
+  work: () => import('./views/WorkPage.vue'),
+  graph: () => import('./views/GraphPage.vue'),
+  writing: () => import('./views/WritingPage.vue'),
+  about: () => import('./views/AboutPage.vue'),
+  contact: () => import('./views/ContactPage.vue'),
+  photography: () => import('./views/PhotographyPage.vue'),
+}
+const PageFallback = {
+  name: 'PageFallback',
+  render: () => h('div', { class: 'page-fallback mono', role: 'status' }, 'Loading module…'),
+}
+const pages = { home: HomePage }
+Object.entries(loaders).forEach(([page, loader]) => {
+  pages[page] = defineAsyncComponent({ loader, loadingComponent: PageFallback, delay: 120 })
+})
 
 const pageSlugs = ['home', ...navLinks.map((link) => link.page), 'photography']
-const activePage = ref('home')
-const year = new Date().getFullYear()
-const footerLinks = [
-  ...navLinks,
-  { name: 'Photography', page: 'photography', href: '/photography' },
-]
+const footerLinks = [...navLinks, { name: 'Photography', page: 'photography', href: '/photography' }]
 const internalPaths = new Set(['/', ...footerLinks.map((link) => link.href)])
 const themeStorageKey = 'portfolio-theme'
 
-const getStoredTheme = () => {
-  if (typeof window === 'undefined') {
-    return null
-  }
+const activePage = ref('home')
+const curtainRef = ref(null)
+const pageComponent = computed(() => pages[activePage.value] || HomePage)
+let navigating = false
 
-  try {
-    return window.localStorage.getItem(themeStorageKey)
-  } catch {
-    return null
-  }
-}
-
+/* ---------------- Theme ---------------- */
 const getInitialTheme = () => {
-  const storedTheme = getStoredTheme()
-
-  if (storedTheme === 'light' || storedTheme === 'dark') {
-    return storedTheme
+  try {
+    const stored = window.localStorage.getItem(themeStorageKey)
+    if (stored === 'light' || stored === 'dark') return stored
+  } catch {
+    // ignore
   }
-
-  if (typeof window === 'undefined' || !window.matchMedia) {
-    return 'light'
-  }
-
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  return 'dark'
 }
 
 const theme = ref(getInitialTheme())
 
 const applyTheme = (nextTheme) => {
   theme.value = nextTheme
-
-  if (typeof document === 'undefined') {
-    return
-  }
-
   document.documentElement.dataset.theme = nextTheme
   document.documentElement.style.colorScheme = nextTheme
 }
 
-const loadTheme = () => {
-  applyTheme(theme.value)
-}
-
-const toggleTheme = () => {
+const toggleTheme = (event) => {
   const nextTheme = theme.value === 'dark' ? 'light' : 'dark'
-
   try {
     window.localStorage.setItem(themeStorageKey, nextTheme)
   } catch {
-    // The theme still changes even when private storage is unavailable.
+    // The theme still changes even when storage is unavailable.
   }
 
-  applyTheme(nextTheme)
+  // Circular reveal from the toggle button via the View Transitions API.
+  if (!document.startViewTransition || env.reducedMotion) {
+    applyTheme(nextTheme)
+    return
+  }
+
+  const x = event?.clientX ?? window.innerWidth - 60
+  const y = event?.clientY ?? 40
+  const radius = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y))
+  const transition = document.startViewTransition(() => applyTheme(nextTheme))
+  transition.ready
+    .then(() => {
+      document.documentElement.animate(
+        { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${radius}px at ${x}px ${y}px)`] },
+        { duration: 700, easing: 'cubic-bezier(0.76, 0, 0.24, 1)', pseudoElement: '::view-transition-new(root)' },
+      )
+    })
+    .catch(() => {})
 }
 
 applyTheme(theme.value)
 
-const syncPageFromPath = () => {
+/* ---------------- Meta ---------------- */
+const setMeta = (selector, attr, value) => {
+  const el = document.head.querySelector(selector)
+  if (el) el.setAttribute(attr, value)
+}
+
+const updateMeta = (page) => {
+  const meta = pageMeta[page] || pageMeta.home
+  const url = page === 'home' ? `${siteUrl}/` : `${siteUrl}/${page}`
+  document.title = meta.title
+  setMeta('meta[name="description"]', 'content', meta.description)
+  setMeta('meta[property="og:title"]', 'content', meta.title)
+  setMeta('meta[property="og:description"]', 'content', meta.description)
+  setMeta('meta[property="og:url"]', 'content', url)
+  setMeta('meta[name="twitter:title"]', 'content', meta.title)
+  setMeta('meta[name="twitter:description"]', 'content', meta.description)
+  setMeta('link[rel="canonical"]', 'href', url)
+}
+
+/* ---------------- Routing (path + legacy hash) ---------------- */
+const resolvePage = () => {
   const hashPage = window.location.hash.replace(/^#\/?/, '')
   const pathPage = window.location.pathname.replace(/^\/+|\/+$/g, '') || 'home'
-  const nextPage = hashPage || pathPage
+  const nextPage = pageSlugs.includes(hashPage) ? hashPage : pathPage
+  return pageSlugs.includes(nextPage) ? nextPage : 'home'
+}
 
-  activePage.value = pageSlugs.includes(nextPage) ? nextPage : 'home'
-  window.scrollTo({ top: 0 })
+const commitPage = (page) => {
+  activePage.value = page
+  updateMeta(page)
+  scrollToTop(true)
+  nextTick(refreshScroll)
+}
+
+const transitionTo = async (page, path, fromClick = false) => {
+  if (page === activePage.value) {
+    // Re-clicking the current page's link returns to the top; in-page anchors are left alone.
+    if (fromClick) scrollToTop(false)
+    return
+  }
+  if (navigating) return
+  navigating = true
+
+  const curtain = curtainRef.value
+  const animate = curtain && !env.reducedMotion
+  try {
+    // Fetch the route chunk while the curtain is closing.
+    const preload = loaders[page]?.().catch(() => {})
+    if (animate) await Promise.all([curtain.cover(path), preload])
+    else await preload
+    commitPage(page)
+    await nextTick()
+    if (animate) await curtain.reveal()
+  } finally {
+    navigating = false
+  }
+}
+
+const syncPageFromPath = () => {
+  transitionTo(resolvePage(), window.location.pathname)
 }
 
 const handleInternalNavigation = (event) => {
@@ -116,28 +184,22 @@ const handleInternalNavigation = (event) => {
   const target = event.target instanceof Element ? event.target : event.target?.parentElement
   const anchor = target?.closest('a')
 
-  if (!anchor || anchor.target) {
-    return
-  }
-
-  if (anchor.getAttribute('href')?.startsWith('#')) {
-    return
-  }
+  if (!anchor || anchor.target || anchor.hasAttribute('download')) return
+  if (anchor.getAttribute('href')?.startsWith('#')) return
 
   const url = new URL(anchor.href)
-
-  if (url.origin !== window.location.origin || !internalPaths.has(url.pathname)) {
-    return
-  }
+  if (url.origin !== window.location.origin || !internalPaths.has(url.pathname)) return
 
   event.preventDefault()
-  window.history.pushState({}, '', url.pathname)
-  syncPageFromPath()
+  if (url.pathname !== window.location.pathname || window.location.hash) {
+    window.history.pushState({}, '', url.pathname)
+  }
+  transitionTo(resolvePage(), url.pathname, true)
 }
 
 onMounted(() => {
-  loadTheme()
-  syncPageFromPath()
+  // Initial route: no curtain, the boot loader covers the first paint.
+  commitPage(resolvePage())
   window.addEventListener('popstate', syncPageFromPath)
   window.addEventListener('hashchange', syncPageFromPath)
   document.addEventListener('click', handleInternalNavigation)
@@ -156,126 +218,20 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
-  overflow-x: hidden;
+  overflow-x: clip;
   color: var(--ink);
-  background:
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(180deg, var(--grid-line-soft) 1px, transparent 1px), var(--paper);
-  background-size:
-    96px 96px,
-    96px 96px,
-    auto;
-}
-
-.ambient-lines {
-  position: fixed;
-  inset: 0;
-  z-index: 0;
-  pointer-events: none;
-}
-
-.ambient-lines::before,
-.ambient-lines::after {
-  position: absolute;
-  content: '';
-}
-
-.ambient-lines::before {
-  top: var(--nav-height);
-  bottom: 0;
-  left: clamp(22px, 4vw, 56px);
-  width: 1px;
-  background: linear-gradient(180deg, transparent, var(--line-strong), transparent);
-  transform-origin: top;
-  animation: lineDrop 1200ms ease both;
-}
-
-.ambient-lines::after {
-  right: -15vw;
-  bottom: 16vh;
-  width: 42vw;
-  height: 1px;
-  background: var(--line);
-  transform: rotate(-18deg);
-  animation: lineSweep 1400ms ease 180ms both;
 }
 
 .app-main {
   position: relative;
-  z-index: 1;
+  z-index: 2;
   flex: 1;
-  padding-top: var(--nav-height);
 }
 
-.site-footer {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  width: 100%;
-  border-top: 1px solid var(--line);
-  min-height: var(--footer-height);
-  padding: 18px clamp(24px, 5vw, 64px);
+:deep(.page-fallback) {
+  display: grid;
+  min-height: 100svh;
+  place-items: center;
   color: var(--muted);
-  font-family: var(--mono-font);
-  font-size: 0.7rem;
-  letter-spacing: 0;
-  text-transform: uppercase;
-}
-
-.site-footer nav {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 24px;
-}
-
-.site-footer a {
-  color: var(--muted);
-  transition: color 160ms ease;
-}
-
-.site-footer a:hover,
-.site-footer a:focus-visible {
-  color: var(--ink);
-}
-
-@keyframes lineDrop {
-  from {
-    transform: scaleY(0);
-  }
-  to {
-    transform: scaleY(1);
-  }
-}
-
-@keyframes lineSweep {
-  from {
-    opacity: 0;
-    transform: translateX(80px) rotate(-18deg);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0) rotate(-18deg);
-  }
-}
-
-@media (max-width: 720px) {
-  .ambient-lines::before {
-    left: 14px;
-  }
-
-  .site-footer {
-    align-items: flex-start;
-    flex-direction: column;
-    min-height: auto;
-  }
-
-  .site-footer nav {
-    justify-content: flex-start;
-    gap: 14px 20px;
-  }
 }
 </style>

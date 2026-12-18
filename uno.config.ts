@@ -2,7 +2,6 @@ import {
   defineConfig,
   presetUno,
   presetIcons,
-  presetWebFonts,
   presetTypography,
 } from 'unocss'
 
@@ -166,11 +165,7 @@ export default defineConfig({
     presetUno(),
     presetIcons(),
     presetTypography(), // Rich prose styles for content
-    presetWebFonts({
-      fonts: {
-        sans: 'Inter',
-        mono: 'Fira Code',
-      },
-    }),
+    // Web fonts (Unbounded / Manrope / JetBrains Mono) load via <link> in index.html,
+    // so presetWebFonts is intentionally not used.
   ],
 })
