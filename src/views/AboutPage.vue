@@ -15,7 +15,7 @@
       <div class="bio-visual">
         <figure v-reveal="'clip'" v-parallax="0.06" class="bio-photo hud-corners">
           <span class="corner tl"></span><span class="corner br"></span>
-          <img :src="cityPhoto" alt="Nephten standing in front of a tall city building" width="820" height="820" loading="lazy" decoding="async" />
+          <img :src="cityPhoto" alt="Nephten standing in front of a tall city building" width="820" height="820" decoding="async" fetchpriority="high" />
           <figcaption class="mono">systems scale · {{ profile.location }}</figcaption>
         </figure>
         <div class="bio-sphere" aria-hidden="true"><ChromeSphere :size="84" /></div>

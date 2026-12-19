@@ -18,7 +18,7 @@
         <div v-reveal="{ type: 'clip', delay: index * 120 }" v-parallax="image.speed" class="frame-inner">
           <div v-tilt="{ max: 5 }" class="frame-media hud-corners" data-cursor="view" data-cursor-label="View">
             <span class="corner tl"></span><span class="corner br"></span>
-            <img :src="image.src" :alt="image.alt" :width="image.w" :height="image.h" loading="lazy" decoding="async" />
+            <img :src="image.src" :alt="image.alt" :width="image.w" :height="image.h" decoding="async" />
             <span class="frame-scan" aria-hidden="true"></span>
           </div>
         </div>
