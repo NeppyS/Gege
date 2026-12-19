@@ -1,5 +1,4 @@
 import { reactive } from 'vue'
-import Lenis from 'lenis'
 
 /**
  * Shared motion environment. One scroll listener and one pointer listener feed
@@ -38,51 +37,36 @@ export const onScroll = (fn) => {
   return () => scrollSubscribers.delete(fn)
 }
 
-let lenis = null
-let rafId = 0
 let started = false
+let scrollQueued = false
+
+// Cached so scroll frames never force a synchronous layout just to read scrollHeight.
+let maxScroll = 1
+const measureScroll = () => {
+  maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight)
+}
 
 const emitScroll = () => {
-  const max = Math.max(1, document.documentElement.scrollHeight - window.innerHeight)
+  const max = maxScroll
   live.progress = Math.min(1, Math.max(0, live.scrollY / max))
   scrollSubscribers.forEach((fn) => fn(live))
 }
 
-const nativeScroll = () => {
+// Native, compositor-threaded scrolling. (A JS smooth-scroll library was tried and
+// removed: it moved every scroll frame onto the main thread and made the page feel laggy.)
+// Subscribers run at most once per animation frame.
+const flushScroll = () => {
+  scrollQueued = false
   const y = window.scrollY
   live.velocity = y - live.scrollY
   live.scrollY = y
   emitScroll()
 }
 
-const raf = (time) => {
-  lenis?.raf(time)
-  rafId = requestAnimationFrame(raf)
-}
-
-const startLenis = () => {
-  if (lenis || env.reducedMotion) return
-  lenis = new Lenis({
-    duration: 1.15,
-    easing: (t) => Math.min(1, 1.001 - Math.pow(2, -10 * t)),
-    smoothWheel: true,
-    anchors: true,
-  })
-  lenis.on('scroll', ({ scroll, velocity }) => {
-    live.scrollY = scroll
-    live.velocity = velocity
-    emitScroll()
-  })
-  window.removeEventListener('scroll', nativeScroll)
-  rafId = requestAnimationFrame(raf)
-}
-
-const stopLenis = () => {
-  if (!lenis) return
-  cancelAnimationFrame(rafId)
-  lenis.destroy()
-  lenis = null
-  window.addEventListener('scroll', nativeScroll, { passive: true })
+const nativeScroll = () => {
+  if (scrollQueued) return
+  scrollQueued = true
+  requestAnimationFrame(flushScroll)
 }
 
 export function startMotion() {
@@ -106,38 +90,37 @@ export function startMotion() {
     env.pageVisible = document.visibilityState !== 'hidden'
   })
 
-  const onReduced = (event) => {
+  reducedQuery?.addEventListener?.('change', (event) => {
     env.reducedMotion = event.matches
-    if (event.matches) stopLenis()
-    else startLenis()
-  }
-  reducedQuery?.addEventListener?.('change', onReduced)
+  })
   finePointerQuery?.addEventListener?.('change', (event) => {
     env.finePointer = event.matches
   })
 
-  startLenis()
-  nativeScroll()
+  window.addEventListener('resize', measureScroll, { passive: true })
+  if (window.ResizeObserver) new ResizeObserver(measureScroll).observe(document.body)
+  measureScroll()
+  flushScroll()
 }
 
+const smooth = () => (env.reducedMotion ? 'instant' : 'smooth')
+
 export function scrollToTop(immediate = true) {
-  if (lenis) lenis.scrollTo(0, { immediate, force: true })
-  else window.scrollTo({ top: 0, behavior: immediate ? 'auto' : 'smooth' })
+  window.scrollTo({ top: 0, behavior: immediate ? 'instant' : smooth() })
 }
 
 export function scrollToTarget(target) {
-  if (lenis) lenis.scrollTo(target, { offset: -90 })
-  else document.querySelector(target)?.scrollIntoView({ behavior: 'smooth' })
+  document.querySelector(target)?.scrollIntoView({ behavior: smooth() })
 }
 
 export function lockScroll(locked) {
-  if (lenis) (locked ? lenis.stop() : lenis.start())
   document.documentElement.style.overflow = locked ? 'hidden' : ''
 }
 
 export function refreshScroll() {
-  lenis?.resize()
-  if (hasWindow) requestAnimationFrame(emitScroll)
+  if (!hasWindow) return
+  measureScroll()
+  requestAnimationFrame(flushScroll)
 }
 
 /* ---------- Boot gate: intro animations wait for the loader to clear ---------- */

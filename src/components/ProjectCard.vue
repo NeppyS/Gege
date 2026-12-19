@@ -85,8 +85,6 @@ defineEmits(['open'])
     linear-gradient(160deg, color-mix(in srgb, var(--bg-3) 70%, transparent), transparent 60%),
     var(--panel);
   padding: clamp(18px, 2vw, 26px);
-  transform-style: preserve-3d;
-  will-change: transform;
   transition:
     border-color 500ms ease,
     background-color 500ms ease;

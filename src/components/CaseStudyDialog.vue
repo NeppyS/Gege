@@ -6,7 +6,7 @@
     @close="$emit('close')"
     @click="onBackdrop"
   >
-    <div v-if="project" class="cd-shell" data-lenis-prevent>
+    <div v-if="project" class="cd-shell">
       <header class="cd-top mono">
         <span>Case file {{ number }} / {{ String(total).padStart(2, '0') }}</span>
         <div class="cd-nav">
@@ -150,9 +150,7 @@ onUnmounted(() => {
 }
 
 .case-dialog::backdrop {
-  background: rgba(3, 4, 6, 0.72);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(3, 4, 6, 0.86);
   animation: fadeIn 400ms ease both;
 }
 
@@ -177,7 +175,6 @@ onUnmounted(() => {
   font-size: 0.66rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  backdrop-filter: blur(10px);
 }
 
 .cd-nav {

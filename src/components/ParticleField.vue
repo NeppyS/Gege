@@ -30,6 +30,7 @@ let running = false
 let lastTime = 0
 let slowFrames = 0
 let budgetScale = 1
+let skip = false
 let smoothPX = 0
 let smoothPY = 0
 let lastScroll = 0
@@ -49,9 +50,9 @@ const readColors = () => {
 
 const targetCount = () => {
   const area = width * height
-  let count = Math.round(area / 15000)
-  count = Math.max(28, Math.min(count, 120))
-  if (width < 768) count = Math.min(count, 46)
+  let count = Math.round(area / 19000)
+  count = Math.max(26, Math.min(count, 90))
+  if (width < 768) count = Math.min(count, 34)
   if (env.lowPower) count = Math.round(count * 0.6)
   return Math.round(count * budgetScale)
 }
@@ -71,6 +72,7 @@ const makeParticle = () => {
     a: 0.18 + z * 0.6,
     accent: kind > 0.88,
     star: kind < 0.05 && z > 0.45,
+    bucket: Math.min(3, Math.floor(((z - 0.15) / 0.85) * 4)),
     phase: Math.random() * Math.PI * 2,
   }
 }
@@ -84,7 +86,7 @@ const populate = () => {
 const resize = () => {
   const canvas = canvasRef.value
   if (!canvas) return
-  dpr = Math.min(window.devicePixelRatio || 1, env.lowPower ? 1 : 1.5)
+  dpr = Math.min(window.devicePixelRatio || 1, env.lowPower ? 1 : 1.25)
   width = window.innerWidth
   height = window.innerHeight
   canvas.width = Math.floor(width * dpr)
@@ -149,77 +151,120 @@ const screenPos = (p) => {
   }
 }
 
+// Batched rendering: geometry is grouped into a few opacity buckets so a frame
+// costs ~10 draw calls instead of one per line/dot.
+const BUCKETS = 4
+const linkPaths = Array.from({ length: BUCKETS }, () => [])
+const cursorPaths = Array.from({ length: BUCKETS }, () => [])
+let px = new Float32Array(0)
+let py = new Float32Array(0)
+
 const draw = (time) => {
   if (!ctx) return
   ctx.clearRect(0, 0, width, height)
+  const n = particles.length
+  if (px.length < n) {
+    px = new Float32Array(n)
+    py = new Float32Array(n)
+  }
+  for (let i = 0; i < n; i++) {
+    const pos = screenPos(particles[i])
+    px[i] = pos.x
+    py[i] = pos.y
+  }
 
-  const positions = particles.map(screenPos)
-  const twinkleT = time * 0.002
+  for (let b = 0; b < BUCKETS; b++) {
+    linkPaths[b].length = 0
+    cursorPaths[b].length = 0
+  }
 
-  // Network lines between foreground particles
-  ctx.lineWidth = 0.6
-  for (let i = 0; i < particles.length; i++) {
+  const maxD2 = LINK_DISTANCE * LINK_DISTANCE
+  for (let i = 0; i < n; i++) {
     const a = particles[i]
     if (a.z < 0.4) continue
-    const pa = positions[i]
-    for (let j = i + 1; j < particles.length; j++) {
+    for (let j = i + 1; j < n; j++) {
       const b = particles[j]
       if (b.z < 0.4) continue
-      const pb = positions[j]
-      const dx = pa.x - pb.x
-      const dy = pa.y - pb.y
+      const dx = px[i] - px[j]
+      const dy = py[i] - py[j]
       const d2 = dx * dx + dy * dy
-      if (d2 > LINK_DISTANCE * LINK_DISTANCE) continue
-      const alpha = (1 - Math.sqrt(d2) / LINK_DISTANCE) * 0.22 * Math.min(a.z, b.z)
-      ctx.strokeStyle = `rgba(${colors.base}, ${alpha.toFixed(3)})`
-      ctx.beginPath()
-      ctx.moveTo(pa.x, pa.y)
-      ctx.lineTo(pb.x, pb.y)
-      ctx.stroke()
+      if (d2 > maxD2) continue
+      const strength = (1 - Math.sqrt(d2) / LINK_DISTANCE) * Math.min(a.z, b.z)
+      const bucket = Math.min(BUCKETS - 1, Math.floor(strength * BUCKETS))
+      linkPaths[bucket].push(i, j)
     }
   }
 
-  // Cursor links — the cursor joins the network
   if (live.pointerActive) {
-    for (let i = 0; i < particles.length; i++) {
-      const p = particles[i]
-      if (p.z < 0.35) continue
-      const pos = positions[i]
-      const d = Math.hypot(pos.x - live.pointerX, pos.y - live.pointerY)
-      if (d > CURSOR_RADIUS * 1.25) continue
-      const alpha = (1 - d / (CURSOR_RADIUS * 1.25)) * 0.35 * p.z
-      ctx.strokeStyle = `rgba(${colors.accent}, ${alpha.toFixed(3)})`
+    const reach = CURSOR_RADIUS * 1.25
+    for (let i = 0; i < n; i++) {
+      if (particles[i].z < 0.35) continue
+      const d = Math.hypot(px[i] - live.pointerX, py[i] - live.pointerY)
+      if (d > reach) continue
+      const strength = (1 - d / reach) * particles[i].z
+      cursorPaths[Math.min(BUCKETS - 1, Math.floor(strength * BUCKETS))].push(i)
+    }
+  }
+
+  ctx.lineWidth = 0.6
+  for (let b = 0; b < BUCKETS; b++) {
+    const pairs = linkPaths[b]
+    if (pairs.length) {
+      ctx.strokeStyle = `rgba(${colors.base}, ${(((b + 0.5) / BUCKETS) * 0.22).toFixed(3)})`
       ctx.beginPath()
-      ctx.moveTo(pos.x, pos.y)
-      ctx.lineTo(live.pointerX, live.pointerY)
+      for (let k = 0; k < pairs.length; k += 2) {
+        ctx.moveTo(px[pairs[k]], py[pairs[k]])
+        ctx.lineTo(px[pairs[k + 1]], py[pairs[k + 1]])
+      }
+      ctx.stroke()
+    }
+    const near = cursorPaths[b]
+    if (near.length) {
+      ctx.strokeStyle = `rgba(${colors.accent}, ${(((b + 0.5) / BUCKETS) * 0.35).toFixed(3)})`
+      ctx.beginPath()
+      for (const i of near) {
+        ctx.moveTo(px[i], py[i])
+        ctx.lineTo(live.pointerX, live.pointerY)
+      }
       ctx.stroke()
     }
   }
 
-  // Particles
-  for (let i = 0; i < particles.length; i++) {
-    const p = particles[i]
-    const { x, y } = positions[i]
-    const rgb = p.accent ? colors.accent : colors.base
-
-    if (p.star) {
-      const tw = 0.55 + Math.sin(twinkleT + p.phase) * 0.45
-      const s = p.r * 3.2 * tw + 1
-      ctx.strokeStyle = `rgba(${rgb}, ${(p.a * tw).toFixed(3)})`
-      ctx.lineWidth = 0.8
+  // Dots: bucket by colour + opacity
+  for (let pass = 0; pass < 2; pass++) {
+    const rgb = pass ? colors.accent : colors.base
+    for (let b = 0; b < BUCKETS; b++) {
+      let any = false
       ctx.beginPath()
-      ctx.moveTo(x - s, y)
-      ctx.lineTo(x + s, y)
-      ctx.moveTo(x, y - s)
-      ctx.lineTo(x, y + s)
-      ctx.stroke()
-      continue
+      for (let i = 0; i < n; i++) {
+        const p = particles[i]
+        if (p.star || p.accent !== !!pass || p.bucket !== b) continue
+        ctx.moveTo(px[i] + p.r, py[i])
+        ctx.arc(px[i], py[i], p.r, 0, Math.PI * 2)
+        any = true
+      }
+      if (any) {
+        ctx.fillStyle = `rgba(${rgb}, ${(0.18 + ((b + 0.5) / BUCKETS) * 0.6).toFixed(3)})`
+        ctx.fill()
+      }
     }
+  }
 
-    ctx.fillStyle = `rgba(${rgb}, ${p.a.toFixed(3)})`
+  // Twinkling Y2K sparkles (few)
+  ctx.lineWidth = 0.8
+  const twinkleT = time * 0.002
+  for (let i = 0; i < n; i++) {
+    const p = particles[i]
+    if (!p.star) continue
+    const tw = 0.55 + Math.sin(twinkleT + p.phase) * 0.45
+    const sz = p.r * 3.2 * tw + 1
+    ctx.strokeStyle = `rgba(${p.accent ? colors.accent : colors.base}, ${(p.a * tw).toFixed(2)})`
     ctx.beginPath()
-    ctx.arc(x, y, p.r, 0, Math.PI * 2)
-    ctx.fill()
+    ctx.moveTo(px[i] - sz, py[i])
+    ctx.lineTo(px[i] + sz, py[i])
+    ctx.moveTo(px[i], py[i] - sz)
+    ctx.lineTo(px[i], py[i] + sz)
+    ctx.stroke()
   }
 }
 
@@ -238,7 +283,13 @@ const loop = (time) => {
     populate()
   }
 
-  step(dt, time)
+  // Low-power devices render particles at ~30fps.
+  skip = !skip
+  if (env.lowPower && skip) {
+    frame = requestAnimationFrame(loop)
+    return
+  }
+  step(env.lowPower ? dt * 2 : dt, time)
   draw(time)
   frame = requestAnimationFrame(loop)
 }

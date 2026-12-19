@@ -1,7 +1,9 @@
 <template>
+  <!-- The spin runs on an HTML wrapper: transform animations on <svg> elements aren't
+       GPU-composited in Chrome, they restyle and repaint on the main thread every frame. -->
+  <span class="chrome-star-wrap" :class="{ spin }" aria-hidden="true">
   <svg
     class="chrome-star"
-    :class="{ spin }"
     :width="size"
     :height="size"
     viewBox="0 0 100 100"
@@ -22,6 +24,7 @@
       :fill="`url(#${gid})`"
     />
   </svg>
+  </span>
 </template>
 
 <script setup>
@@ -40,8 +43,14 @@ const gid = `star-${useId()}`
   filter: drop-shadow(0 0 10px rgba(185, 205, 255, 0.35));
 }
 
-.chrome-star.spin {
+.chrome-star-wrap {
+  display: inline-flex;
+  line-height: 0;
+}
+
+.chrome-star-wrap.spin {
   animation: starSpin 14s linear infinite;
+  will-change: transform;
 }
 
 :global(:root[data-theme='light']) .chrome-star {

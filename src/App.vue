@@ -2,9 +2,12 @@
   <div class="app-shell" :data-page="activePage">
     <BootLoader />
     <ParticleField :theme="theme" :intensity="activePage === 'graph' ? 0.35 : 1" />
-    <div class="fx-vignette" aria-hidden="true"></div>
-    <div class="fx-scanlines" aria-hidden="true"></div>
-    <div class="fx-noise" aria-hidden="true"></div>
+    <!-- Single fixed overlay layer: vignette + scanlines + grain stacked inside. -->
+    <div class="fx-overlay" aria-hidden="true">
+      <div class="fx-vignette"></div>
+      <div class="fx-scanlines"></div>
+      <div class="fx-noise"></div>
+    </div>
     <CustomCursor />
     <RouteCurtain ref="curtainRef" />
 

@@ -217,9 +217,6 @@ const stepCase = (dir) => {
   border-radius: var(--radius);
   background: var(--panel);
   padding: 22px;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  transform-style: preserve-3d;
   transition: border-color 400ms ease;
 }
 
@@ -265,7 +262,6 @@ const stepCase = (dir) => {
 .module-code {
   margin-top: 18px;
   font-size: clamp(2.4rem, 4vw, 3.6rem);
-  transform: translateZ(30px);
 }
 
 .module h3 {

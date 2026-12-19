@@ -1,4 +1,6 @@
 <template>
+  <!-- Rotation lives on the HTML wrapper so it stays on the compositor (see ChromeStar). -->
+  <div class="orbit-spin">
   <svg class="orbit-rings" viewBox="0 0 400 400" aria-hidden="true" focusable="false">
     <defs>
       <linearGradient :id="gid" x1="0" x2="1">
@@ -20,6 +22,7 @@
       <circle cx="12" cy="200" r="2.5" class="sat" />
     </g>
   </svg>
+  </div>
 </template>
 
 <script setup>
@@ -29,7 +32,15 @@ const gid = `orbit-${useId()}`
 </script>
 
 <style scoped>
+.orbit-spin {
+  width: 100%;
+  line-height: 0;
+  animation: spin 48s linear infinite;
+  will-change: transform;
+}
+
 .orbit-rings {
+  display: block;
   overflow: visible;
 }
 
@@ -48,33 +59,13 @@ const gid = `orbit-${useId()}`
 
 .r1 {
   transform: rotate(-18deg);
-  animation: orbitA 16s linear infinite;
-}
-
-.r2 {
-  animation: spin 40s linear infinite;
 }
 
 .r3 {
   transform: rotate(28deg);
-  animation: orbitB 22s linear infinite reverse;
 }
 
-@keyframes orbitA {
-  from {
-    transform: rotate(-18deg) rotateZ(0deg);
-  }
-  to {
-    transform: rotate(342deg);
-  }
-}
-
-@keyframes orbitB {
-  from {
-    transform: rotate(28deg);
-  }
-  to {
-    transform: rotate(388deg);
-  }
+.sat {
+  filter: none;
 }
 </style>

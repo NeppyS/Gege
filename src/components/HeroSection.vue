@@ -8,11 +8,8 @@
   >
     <!-- Background layers -->
     <div class="hero-bg" aria-hidden="true">
-      <div class="hero-glow"></div>
-      <div class="hero-floor"><div class="hero-floor-grid"></div></div>
-      <div class="hero-lines">
-        <span v-for="n in 5" :key="n" :style="{ '--n': n }"></span>
-      </div>
+      <div class="hero-glow" data-depth="30"></div>
+      <div class="hero-floor" data-depth-x="-40"><div class="hero-floor-grid"></div></div>
     </div>
 
     <!-- HUD row -->
@@ -26,7 +23,7 @@
       <!-- Copy -->
       <div class="hero-copy">
         <p v-reveal="{ type: 'blur', delay: 100 }" class="hero-status">
-          <span class="status-dot"></span>
+          <span class="status-dot status-dot--live"></span>
           <span class="mono">Online</span>
           <span class="hero-status-sep" aria-hidden="true"></span>
           <span>{{ profile.role }}</span>
@@ -61,17 +58,18 @@
 
       <!-- Portrait -->
       <div class="hero-visual">
-        <div class="hero-orbits" aria-hidden="true"><OrbitRings /></div>
-        <div class="hero-globe" aria-hidden="true"><WireGlobe :size="520" /></div>
+        <div class="hero-orbits" data-depth="-18" aria-hidden="true"><OrbitRings /></div>
+        <div class="hero-globe" data-depth="-10" aria-hidden="true"><WireGlobe :size="520" /></div>
 
         <div v-reveal="{ type: 'scale', delay: 300 }" class="portrait-wrap">
-          <figure class="portrait holo-border is-active hud-corners" data-cursor="view" data-cursor-label="Hello">
+          <figure ref="portraitRef" class="portrait holo-border is-active hud-corners" data-cursor="view" data-cursor-label="Hello">
             <span class="corner tl"></span><span class="corner tr"></span>
             <span class="corner bl"></span><span class="corner br"></span>
             <div class="portrait-media">
               <picture>
                 <source :srcset="`${portraitSm} 560w, ${portraitLg} 880w`" sizes="(max-width: 900px) 70vw, 420px" type="image/webp" />
                 <img
+                  ref="imgRef"
                   :src="portraitJpg"
                   :alt="`Portrait of ${profile.name}`"
                   width="880"
@@ -94,10 +92,10 @@
           </figure>
         </div>
 
-        <div class="float-obj sphere" aria-hidden="true"><ChromeSphere :size="58" /></div>
-        <div class="float-obj star" aria-hidden="true"><ChromeStar :size="54" spin /></div>
-        <div class="float-obj star-sm" aria-hidden="true"><ChromeStar :size="22" /></div>
-        <div class="float-obj chip-float mono" aria-hidden="true">
+        <div class="float-obj sphere" data-depth="26" aria-hidden="true"><ChromeSphere :size="58" /></div>
+        <div class="float-obj star" data-depth="40" aria-hidden="true"><ChromeStar :size="54" spin /></div>
+        <div class="float-obj star-sm" data-depth="-30" aria-hidden="true"><ChromeStar :size="22" /></div>
+        <div class="float-obj chip-float mono" data-depth="18" aria-hidden="true">
           <span class="status-dot"></span> ERP · DMS · POS
         </div>
       </div>
@@ -137,6 +135,9 @@ import { env } from '../composables/motion'
 defineOptions({ name: 'HeroSection' })
 
 const heroRef = ref(null)
+const portraitRef = ref(null)
+const imgRef = ref(null)
+let layers = []
 const year = new Date().getFullYear()
 
 // Pointer-driven parallax: smoothed values written to CSS custom properties.
@@ -151,8 +152,15 @@ let io
 const loop = () => {
   cx += (tx - cx) * 0.06
   cy += (ty - cy) * 0.06
-  heroRef.value?.style.setProperty('--mx', cx.toFixed(4))
-  heroRef.value?.style.setProperty('--my', cy.toFixed(4))
+  // Write GPU-only properties on the few moving layers. (Setting CSS variables on
+  // the hero root would re-style its entire subtree every frame.)
+  for (const layer of layers) {
+    layer.el.style.translate = `${(cx * layer.x).toFixed(1)}px ${(cy * layer.y).toFixed(1)}px`
+  }
+  if (portraitRef.value) {
+    portraitRef.value.style.transform = `rotateY(${(cx * 9).toFixed(2)}deg) rotateX(${(cy * -9).toFixed(2)}deg)`
+  }
+  if (imgRef.value) imgRef.value.style.translate = `${(cx * -10).toFixed(1)}px ${(cy * -10).toFixed(1)}px`
   if (Math.abs(tx - cx) > 0.0005 || Math.abs(ty - cy) > 0.0005) {
     frame = requestAnimationFrame(loop)
   } else {
@@ -181,6 +189,10 @@ const onLeave = () => {
 }
 
 onMounted(() => {
+  layers = [...heroRef.value.querySelectorAll('[data-depth], [data-depth-x]')].map((el) => {
+    const d = Number(el.dataset.depth ?? 0)
+    return { el, x: Number(el.dataset.depthX ?? d), y: el.dataset.depthX ? 0 : d }
+  })
   // Pause the CSS loops entirely when the hero is offscreen.
   io = new IntersectionObserver(([entry]) => {
     heroRef.value?.classList.toggle('is-offscreen', !entry.isIntersecting)
@@ -196,8 +208,6 @@ onUnmounted(() => {
 
 <style scoped>
 .hero {
-  --mx: 0;
-  --my: 0;
   position: relative;
   display: grid;
   grid-template-rows: auto 1fr auto;
@@ -232,7 +242,6 @@ onUnmounted(() => {
     radial-gradient(circle at 40% 40%, rgba(61, 107, 255, 0.24), transparent 55%),
     radial-gradient(circle at 70% 60%, rgba(199, 183, 255, 0.12), transparent 60%);
   filter: blur(30px);
-  transform: translate3d(calc(var(--mx) * 30px), calc(var(--my) * 30px), 0);
 }
 
 :root[data-theme='light'] .hero-glow {
@@ -258,30 +267,10 @@ onUnmounted(() => {
     linear-gradient(var(--grid-strong) 1px, transparent 1px),
     linear-gradient(90deg, var(--grid-strong) 1px, transparent 1px);
   background-size: 70px 70px;
-  transform: rotateX(68deg) translate3d(calc(var(--mx) * -40px), 0, 0);
+  transform: rotateX(68deg);
   transform-origin: 50% 0%;
+  will-change: transform;
   animation: floorMove 3.2s linear infinite;
-}
-
-.hero-lines span {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: calc(var(--n) * 16.66%);
-  width: 1px;
-  background: linear-gradient(180deg, transparent, var(--line), transparent);
-}
-
-.hero-lines span::after {
-  position: absolute;
-  left: -1px;
-  width: 3px;
-  height: 80px;
-  background: linear-gradient(180deg, transparent, var(--blue-2), transparent);
-  content: '';
-  opacity: 0.55;
-  animation: lineTravel 7s linear infinite;
-  animation-delay: calc(var(--n) * -1.4s);
 }
 
 /* ---------- HUD ---------- */
@@ -328,8 +317,6 @@ onUnmounted(() => {
   padding: 8px 16px 8px 12px;
   color: var(--ink-2);
   font-size: 0.8rem;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
 }
 
 .hero-status .mono {
@@ -434,7 +421,7 @@ onUnmounted(() => {
   display: grid;
   place-items: center;
   pointer-events: none;
-  transform: translate3d(calc(var(--mx) * -18px), calc(var(--my) * -18px), 0) rotateX(62deg);
+  transform: rotateX(62deg);
 }
 
 .hero-orbits :deep(svg) {
@@ -448,7 +435,7 @@ onUnmounted(() => {
   left: 50%;
   opacity: 0.35;
   pointer-events: none;
-  transform: translate3d(calc(-50% + var(--mx) * -10px), calc(-50% + var(--my) * -10px), 0);
+  transform: translate3d(-50%, -50%, 0);
 }
 
 .hero-globe :deep(svg) {
@@ -460,7 +447,6 @@ onUnmounted(() => {
   position: relative;
   z-index: 2;
   width: min(100%, 420px);
-  transform-style: preserve-3d;
 }
 
 .portrait {
@@ -472,8 +458,6 @@ onUnmounted(() => {
     0 0 0 1px var(--line-2),
     0 50px 120px -30px rgba(0, 0, 0, 0.8),
     0 0 80px -20px var(--glow);
-  transform: rotateY(calc(var(--mx) * 9deg)) rotateX(calc(var(--my) * -9deg));
-  transform-style: preserve-3d;
   transition: box-shadow 500ms ease;
 }
 
@@ -502,7 +486,7 @@ onUnmounted(() => {
   object-fit: cover;
   object-position: 50% 30%;
   filter: saturate(0.85) contrast(1.06);
-  transform: scale(1.08) translate3d(calc(var(--mx) * -10px), calc(var(--my) * -10px), 0);
+  transform: scale(1.08);
   transition: filter 600ms ease;
 }
 
@@ -550,7 +534,6 @@ onUnmounted(() => {
   letter-spacing: 0.1em;
   text-transform: uppercase;
   pointer-events: none;
-  transform: translateZ(40px);
 }
 
 .ph-top {
@@ -561,7 +544,6 @@ onUnmounted(() => {
   border-radius: 999px;
   background: rgba(5, 6, 8, 0.55);
   padding: 6px 10px;
-  backdrop-filter: blur(6px);
 }
 
 .rec {
@@ -586,7 +568,6 @@ onUnmounted(() => {
 .float-obj.sphere {
   top: 4%;
   left: 2%;
-  transform: translate3d(calc(var(--mx) * 26px), calc(var(--my) * 26px), 0);
 }
 
 .float-obj.sphere > :deep(*) {
@@ -596,13 +577,11 @@ onUnmounted(() => {
 .float-obj.star {
   right: 0;
   bottom: 14%;
-  transform: translate3d(calc(var(--mx) * 40px), calc(var(--my) * 40px), 0);
 }
 
 .float-obj.star-sm {
   top: 18%;
   right: 8%;
-  transform: translate3d(calc(var(--mx) * -30px), calc(var(--my) * -30px), 0);
   animation: floaty 5s ease-in-out infinite;
 }
 
@@ -619,9 +598,6 @@ onUnmounted(() => {
   color: var(--ink-2);
   font-size: 0.62rem;
   letter-spacing: 0.1em;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
-  transform: translate3d(calc(var(--mx) * 18px), calc(var(--my) * 18px), 0);
 }
 
 /* ---------- Footer row ---------- */
@@ -715,17 +691,11 @@ onUnmounted(() => {
 }
 
 @keyframes floorMove {
-  to {
-    background-position: 0 70px;
-  }
-}
-
-@keyframes lineTravel {
   from {
-    top: -10%;
+    transform: rotateX(68deg) translate3d(0, 0, 0);
   }
   to {
-    top: 110%;
+    transform: rotateX(68deg) translate3d(0, 70px, 0);
   }
 }
 

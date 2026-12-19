@@ -118,7 +118,6 @@ onUnmounted(disable)
   inset: 0;
   z-index: 10000;
   pointer-events: none;
-  mix-blend-mode: difference;
   transition: opacity 300ms ease;
 }
 
@@ -140,7 +139,7 @@ onUnmounted(disable)
   height: 6px;
   margin: -3px 0 0 -3px;
   border-radius: 50%;
-  background: #fff;
+  background: var(--ink);
   content: '';
   transition:
     transform 300ms var(--ease-out),
@@ -152,7 +151,7 @@ onUnmounted(disable)
   width: 38px;
   height: 38px;
   margin: -19px 0 0 -19px;
-  border: 1px solid rgba(255, 255, 255, 0.7);
+  border: 1px solid color-mix(in srgb, var(--ink) 55%, transparent);
   border-radius: 50%;
   content: '';
   transition:
@@ -169,7 +168,7 @@ onUnmounted(disable)
   position: absolute;
   top: 0;
   left: 0;
-  color: #050608;
+  color: var(--bg);
   font-family: var(--mono-font);
   font-size: 0.62rem;
   font-weight: 700;
@@ -188,8 +187,8 @@ onUnmounted(disable)
   width: 64px;
   height: 64px;
   margin: -32px 0 0 -32px;
-  background: rgba(255, 255, 255, 0.12);
-  border-color: rgba(255, 255, 255, 0.9);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  border-color: var(--ink);
 }
 
 .is-link .cursor-dot::before {
@@ -203,8 +202,8 @@ onUnmounted(disable)
   width: 92px;
   height: 92px;
   margin: -46px 0 0 -46px;
-  background: #fff;
-  border-color: #fff;
+  background: var(--ink);
+  border-color: var(--ink);
 }
 
 .is-view .cursor-label,
@@ -226,7 +225,7 @@ onUnmounted(disable)
   height: 26px;
   margin: -13px 0 0 -1px;
   border-radius: 2px;
-  background: #fff;
+  background: var(--ink);
 }
 
 .is-text .cursor-dot::before {

@@ -79,6 +79,12 @@ defineExpose({ cover, reveal })
   inset: 0;
   background: linear-gradient(180deg, transparent 45%, rgba(111, 143, 255, 0.16) 50%, transparent 55%);
   animation: scanY 1.1s linear infinite;
+  animation-play-state: paused;
+}
+
+/* Only scan while the curtain is actually on screen. */
+.curtain:not(.is-idle) .curtain-scan {
+  animation-play-state: running;
 }
 
 .curtain-info {

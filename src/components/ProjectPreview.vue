@@ -127,8 +127,7 @@ const slug = computed(() => props.title.toLowerCase().replace(/[^a-z0-9]+/g, '-'
   transition: opacity 400ms ease;
 }
 
-:global(.project-card:hover) .pv-path-pulse,
-.large .pv-path-pulse {
+:global(.project-card:hover) .pv-path-pulse {
   opacity: 1;
   animation: pulseRun 2.2s linear infinite;
 }

@@ -253,8 +253,6 @@ a.quick-value:hover {
     linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 32px 32px,
     var(--panel);
   padding: 0 clamp(18px, 3vw, 32px) clamp(22px, 3vw, 32px);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
 }
 
 .term-bar {

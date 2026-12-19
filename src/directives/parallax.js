@@ -13,18 +13,19 @@ export default {
     let visible = false
     let offsetTop = 0
     let height = 0
+    let shift = 0
 
     const measure = () => {
       const rect = el.getBoundingClientRect()
-      offsetTop = rect.top + live.scrollY - (parseFloat(el.dataset.parallaxShift) || 0)
+      offsetTop = rect.top + live.scrollY - shift
       height = rect.height
     }
 
     const update = () => {
       if (!visible) return
       const center = offsetTop + height / 2 - (live.scrollY + window.innerHeight / 2)
-      const shift = -center * speed
-      el.dataset.parallaxShift = shift
+      // Kept in a variable: writing a data-attribute every frame invalidates style.
+      shift = -center * speed
       el.style.transform = `translate3d(0, ${shift.toFixed(1)}px, 0)`
     }
 

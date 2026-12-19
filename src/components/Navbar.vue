@@ -298,9 +298,8 @@ onUnmounted(() => {
 .is-scrolled .nav-bar {
   width: min(100% - 28px, 1080px);
   border-color: var(--line);
-  background: color-mix(in srgb, var(--bg) 70%, transparent);
-  backdrop-filter: blur(18px) saturate(1.4);
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  /* Opaque-ish fill instead of backdrop-filter: blurring a live canvas every scroll frame was the biggest scroll cost. */
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
   box-shadow: 0 20px 50px -24px rgba(0, 0, 0, 0.6);
 }
 
@@ -384,10 +383,8 @@ onUnmounted(() => {
   gap: 2px;
   border: 1px solid var(--line);
   border-radius: 999px;
-  background: color-mix(in srgb, var(--bg-2) 60%, transparent);
+  background: color-mix(in srgb, var(--bg-2) 88%, transparent);
   padding: 4px;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
 }
 
 .nav-indicator {

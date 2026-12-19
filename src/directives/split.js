@@ -3,7 +3,7 @@ import { env, whenBooted } from '../composables/motion'
 /**
  * v-split — splits an element's text into word/char spans for a staggered
  * mask reveal. Keeps an accessible label so screen readers read the whole text.
- * Options: { delay, immediate, glitch }
+ * Options: { delay, immediate, glitch, chars }
  */
 let observer
 const handlers = new WeakMap()
@@ -23,7 +23,7 @@ const getObserver = () => {
   return observer
 }
 
-const buildSplit = (el) => {
+const buildSplit = (el, byWord) => {
   const text = el.textContent.replace(/\s+/g, ' ').trim()
   el.setAttribute('aria-label', text)
   if (el.classList.contains('glitch')) el.dataset.text = text
@@ -45,6 +45,17 @@ const buildSplit = (el) => {
       .forEach((word, wordIndex, words) => {
         const wordEl = document.createElement('span')
         wordEl.className = 'split-word'
+        if (byWord) {
+          // One animated span per word: far fewer elements to style and animate.
+          const charEl = document.createElement('span')
+          charEl.className = 'split-char'
+          charEl.textContent = word
+          charEl.style.setProperty('--i', charIndex++ * 3)
+          wordEl.appendChild(charEl)
+          line.appendChild(wordEl)
+          if (wordIndex < words.length - 1) line.appendChild(document.createTextNode(' '))
+          return
+        }
         ;[...word].forEach((char) => {
           const charEl = document.createElement('span')
           charEl.className = 'split-char'
@@ -70,7 +81,9 @@ export default {
   mounted(el, binding) {
     const options = binding.value || {}
     if (options.delay) el.style.setProperty('--split-delay', `${options.delay}ms`)
-    buildSplit(el)
+    // Per-character splits are reserved for the above-the-fold titles; headings revealed
+    // while scrolling split by word so scrolling doesn't animate hundreds of spans.
+    buildSplit(el, options.chars === undefined ? !options.immediate : !options.chars)
 
     const show = () => {
       el.classList.add('is-split-in')

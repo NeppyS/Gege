@@ -3,7 +3,6 @@
     <div
       ref="stageRef"
       class="sg-stage"
-      :data-lenis-prevent="immersive ? '' : undefined"
       data-cursor="drag"
       :data-cursor-label="hovered ? 'Inspect' : 'Drag'"
       @pointerdown="onPointerDown"
@@ -114,7 +113,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue'
 import { focusAreas, skillGroups, systems, workflowSteps } from '../data/portfolio'
-import { env, whenBooted } from '../composables/motion'
+import { env, live, whenBooted } from '../composables/motion'
 
 defineOptions({ name: 'SystemsGraph' })
 
@@ -283,6 +282,14 @@ let lastTime = 0
 let introStart = 0
 let needsDraw = true
 let resizeObserver
+let bgCanvas = null
+let currentFont = ''
+const setFont = (font) => {
+  if (font !== currentFont) {
+    ctx.font = font
+    currentFont = font
+  }
+}
 let io
 const sprites = new Map()
 
@@ -538,13 +545,8 @@ function draw(time) {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, width, height)
 
-  // Backdrop
-  const bg = ctx.createRadialGradient(width * 0.5, height * 0.45, 10, width * 0.5, height * 0.5, Math.max(width, height) * 0.75)
-  bg.addColorStop(0, '#0d1220')
-  bg.addColorStop(0.6, '#07090f')
-  bg.addColorStop(1, '#030407')
-  ctx.fillStyle = bg
-  ctx.fillRect(0, 0, width, height)
+  // Backdrop (pre-rendered once per resize)
+  if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0, width, height)
 
   // Screen-space grid that pans with the camera
   const step = 48 * (camera.k / fitK)
@@ -586,7 +588,7 @@ function draw(time) {
   }
 
   // Cluster guides
-  ctx.font = `500 ${Math.max(9, 10 * Math.min(1.4, camera.k / fitK))}px "JetBrains Mono", monospace`
+  setFont(`500 ${Math.round(Math.max(9, 10 * Math.min(1.4, camera.k / fitK)))}px "JetBrains Mono", monospace`)
   ctx.textAlign = 'center'
   clusterMeta.forEach((c) => {
     if (c.id === 'core') return
@@ -603,12 +605,45 @@ function draw(time) {
     ctx.fillText(c.label.toUpperCase(), x, y - 165 * camera.k - 8)
   })
 
-  // Edges
+  // Edges — resting edges are batched into one path; lit/animating ones drawn individually.
+  const restAlpha = focus ? 0.04 : 0.16
+  ctx.beginPath()
+  let restCount = 0
+  for (const e of gEdges) {
+    const lit = focus && focusId && (e.a.id === focusId || e.b.id === focusId)
+    if (lit || !visibleNode(e.a) || !visibleNode(e.b)) continue
+    if (appearOf(e.a, time) < 1 || appearOf(e.b, time) < 1) continue
+    const [ax, ay] = toScreen(e.a.x, e.a.y)
+    const [bx, by] = toScreen(e.b.x, e.b.y)
+    ctx.moveTo(ax, ay)
+    ctx.lineTo(bx, by)
+    restCount++
+  }
+  if (restCount) {
+    ctx.strokeStyle = `rgba(200, 212, 240, ${restAlpha})`
+    ctx.lineWidth = 0.7
+    ctx.stroke()
+  }
+
   for (const e of gEdges) {
     const va = visibleNode(e.a) && visibleNode(e.b)
     const ap = Math.min(appearOf(e.a, time), appearOf(e.b, time))
     if (!ap) continue
     const lit = focus && focusId && (e.a.id === focusId || e.b.id === focusId)
+    const resting = !lit && va && ap === 1
+    if (resting) {
+      // already drawn in the batch; only add its ambient data pulse
+      if (!env.reducedMotion && !focus && e.ambient) {
+        const [ax, ay] = toScreen(e.a.x, e.a.y)
+        const [bx, by] = toScreen(e.b.x, e.b.y)
+        const p = (time / 2600 + e.offset) % 1
+        ctx.fillStyle = 'rgba(185, 205, 255, 0.55)'
+        ctx.beginPath()
+        ctx.arc(ax + (bx - ax) * p, ay + (by - ay) * p, 1.4, 0, Math.PI * 2)
+        ctx.fill()
+      }
+      continue
+    }
     let alpha = lit ? 0.75 : focus ? 0.04 : 0.16
     if (!va) alpha = 0.02
     const [ax, ay] = toScreen(e.a.x, e.a.y)
@@ -676,11 +711,13 @@ function draw(time) {
     if (labelled && visible) {
       const right = x < width * 0.78
       ctx.textAlign = right ? 'left' : 'right'
-      ctx.font = isFocus
-        ? '700 12px "JetBrains Mono", monospace'
-        : n.hub
-          ? '600 11px "JetBrains Mono", monospace'
-          : '500 10px "JetBrains Mono", monospace'
+      setFont(
+        isFocus
+          ? '700 12px "JetBrains Mono", monospace'
+          : n.hub
+            ? '600 11px "JetBrains Mono", monospace'
+            : '500 10px "JetBrains Mono", monospace',
+      )
       ctx.fillStyle = isFocus ? '#ffffff' : `rgba(238, 240, 244, ${n.hub ? 0.85 : 0.68})`
       ctx.fillText(n.label, x + (r + 10) * (right ? 1 : -1), y)
     }
@@ -690,9 +727,26 @@ function draw(time) {
   if (zoomK.value !== camera.k) zoomK.value = camera.k
 }
 
+let tick = 0
+let lastScrollY = 0
+let scrollQuietAt = 0
+
 function loop(time) {
   if (!running) return
-  const dt = lastTime ? Math.min((time - lastTime) / 16.67, 2.5) : 1
+  frame = requestAnimationFrame(loop)
+  // Throttle when nobody is interacting: ambient motion at ~30fps, and ~20fps while
+  // the page is being scrolled (the graph is just passing by). Direct interaction
+  // (hover, drag, pan, zoom, selection) keeps it at full rate via needsDraw.
+  if (live.scrollY !== lastScrollY) {
+    lastScrollY = live.scrollY
+    scrollQuietAt = time + 180
+  }
+  const interacting = needsDraw || dragged || panStart || pinchStart || hovered.value
+  if (!interacting) {
+    tick = (tick + 1) % 6
+    if (tick % (time < scrollQuietAt ? 3 : 2) !== 0) return
+  }
+  const dt = lastTime ? Math.min((time - lastTime) / 16.67, 3) : 1
   lastTime = time
   const intro = introStart && time - introStart < 4000
   if (!env.reducedMotion) {
@@ -701,7 +755,6 @@ function loop(time) {
   } else if (needsDraw || intro) {
     draw(time)
   }
-  frame = requestAnimationFrame(loop)
 }
 
 function start() {
@@ -727,6 +780,19 @@ function resize() {
   canvas.width = Math.floor(width * dpr)
   canvas.height = Math.floor(height * dpr)
   ctx = canvas.getContext('2d')
+  currentFont = ''
+  bgCanvas = document.createElement('canvas')
+  bgCanvas.width = Math.max(1, Math.floor(width / 2))
+  bgCanvas.height = Math.max(1, Math.floor(height / 2))
+  const bctx = bgCanvas.getContext('2d')
+  const bw = bgCanvas.width
+  const bh = bgCanvas.height
+  const bg = bctx.createRadialGradient(bw * 0.5, bh * 0.45, 5, bw * 0.5, bh * 0.5, Math.max(bw, bh) * 0.75)
+  bg.addColorStop(0, '#0d1220')
+  bg.addColorStop(0.6, '#07090f')
+  bg.addColorStop(1, '#030407')
+  bctx.fillStyle = bg
+  bctx.fillRect(0, 0, bw, bh)
   fitView()
   draw(performance.now())
 }
@@ -1049,7 +1115,6 @@ onUnmounted(() => {
   padding: 9px 14px;
   font-family: var(--mono-font);
   font-size: 0.72rem;
-  backdrop-filter: blur(8px);
 }
 
 .sg-search input:focus {
@@ -1065,7 +1130,6 @@ onUnmounted(() => {
   border-radius: 999px;
   background: rgba(10, 12, 18, 0.8);
   padding: 4px;
-  backdrop-filter: blur(8px);
 }
 
 .sg-controls button {
@@ -1135,7 +1199,6 @@ onUnmounted(() => {
   font-size: 0.6rem;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  backdrop-filter: blur(8px);
   transition:
     opacity 300ms ease,
     border-color 300ms ease;
@@ -1193,7 +1256,6 @@ onUnmounted(() => {
   padding: 12px 14px;
   pointer-events: none;
   box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
-  backdrop-filter: blur(10px);
 }
 
 .sg-tooltip span {
@@ -1237,7 +1299,6 @@ onUnmounted(() => {
   background: rgba(8, 10, 16, 0.9);
   padding: 18px;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
-  backdrop-filter: blur(14px);
 }
 
 .immersive .sg-panel {
